@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://meridian.local/meridian.schema.json",
+  "title": "Meridian Search configuration",
+  "description": "Non-secret configuration for Meridian Search. Every field is optional: an absent key means undefined and the code applies its documented default. Secrets are environment variable NAMES, never values.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "$schema": { "type": "string" },
+    "llm": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "base_url": { "type": "string" },
+        "api_key_env": { "type": "string" },
+        "models": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "research": { "type": "string" },
+            "writing": { "type": "string" },
+            "overrides": {
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            }
+          }
+        },
+        "endpoints": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "base_url": { "type": "string" },
+              "api_key_env": { "type": "string" }
+            },
+            "not": { "required": ["api_key"] }
+          }
+        }
+      }
+    },
+    "search": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": ["duckduckgo", "searxng", "tavily"]
+        },
+        "duckduckgo": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "max_results": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "searxng": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "base_url": { "type": "string" }
+          }
+        },
+        "tavily": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "api_key_env": { "type": "string" },
+            "depth": { "type": "string", "enum": ["basic", "advanced"] },
+            "max_results": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
+    "pipeline": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "max_rounds": { "type": "integer", "minimum": 1 },
+        "max_tool_steps": { "type": "integer", "minimum": 1 },
+        "concurrency": { "type": "integer", "minimum": 1 },
+        "hard_timeout": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "max_llm_calls": { "type": "integer", "minimum": 0 },
+        "max_search_calls": { "type": "integer", "minimum": 0 },
+        "daily_llm_call_limit": { "type": "integer", "minimum": 1 },
+        "requests_per_minute": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "language": { "type": "string" },
+        "include_images": { "type": "boolean" },
+        "store_reasoning": { "type": "boolean" },
+        "use_tool_calling": { "type": "boolean" }
+      }
+    },
+    "integrations": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "app_token_env": { "type": "string" },
+        "webhook_url": { "type": "string" }
+      }
+    }
+  }
+}

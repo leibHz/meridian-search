@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+{% block title %}Ajustes — Meridian Search{% endblock %}
+
+{% macro text(name, label, hint='', full=false) %}
+<label class="field{% if full %} field--full{% endif %}">
+  <span class="field__label">{{ label }}</span>
+  <input type="text" name="{{ name }}" value="{{ values.get(name, '') }}" {% if hint %}placeholder="{{ hint }}"{% endif %}>
+  {% if name.endswith('_env') %}
+    {% set var = values.get(name, '') %}
+    {% if var %}<small class="hint">{{ var }}: {{ 'configurada' if secret_status.get(var) else 'não encontrada no ambiente' }}</small>
+    {% else %}<small class="hint">Nome da variável de ambiente — o valor nunca fica no meridian.json.</small>{% endif %}
+  {% elif hint %}<small class="hint">{{ hint }}</small>{% endif %}
+</label>
+{% endmacro %}
+
+{% macro number(name, label) %}
+<label class="field">
+  <span class="field__label">{{ label }}</span>
+  <input type="number" name="{{ name }}" value="{{ values.get(name, '') }}">
+</label>
+{% endmacro %}
+
+{% macro checkbox(name, label) %}
+<label class="field field--check">
+  <input type="checkbox" name="{{ name }}" value="1" {% if values.get(name) %}checked{% endif %}>
+  <span>{{ label }}</span>
+</label>
+{% endmacro %}
+
+{% macro select(name, label, choices) %}
+<label class="field">
+  <span class="field__label">{{ label }}</span>
+  <select name="{{ name }}">
+    {% for choice in choices %}
+    <option value="{{ choice }}" {% if values.get(name) == choice %}selected{% endif %}>{{ choice }}</option>
+    {% endfor %}
+  </select>
+</label>
+{% endmacro %}
+
+{% block content %}
+<h1 class="page-title">Ajustes</h1>
+<p class="page-subtitle">Configuração salva em <code>meridian.json</code>. Campos vazios ficam indefinidos e usam o padrão do código. Chaves de API são apenas <strong>nomes de variáveis de ambiente</strong> — os valores ficam no ambiente da máquina ou no <code>.env</code>.</p>
+
+{% if config_error %}
+<div class="callout callout--bad" role="alert">
+  <span class="callout__label">Configuração inválida</span>
+  <p>{{ config_error }}</p>
+  <p>Baixe o arquivo bruto em <a href="{{ url_for('web.settings_raw', token=request.args.get('token')) }}">/settings/raw</a>, corrija e salve novamente — ou redefina tudo no botão ao final.</p>
+</div>
+{% endif %}
+
+{% if app_token_missing %}
+<div class="callout callout--warn" role="note">
+  <span class="callout__label">APP_TOKEN ativo</span>
+  <p>Este navegador ainda não está autenticado. Use o botão abaixo para autenticar com o <code>APP_TOKEN</code> do <code>.env</code> (o valor não é exibido), ou abra a página com <code>?token=SEU_TOKEN</code>.</p>
+  <form method="post" action="{{ url_for('web.authenticate_local', token=request.args.get('token')) }}" class="settings-auth">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn btn-secondary btn-small">Autenticar este navegador</button>
+  </form>
+</div>
+{% endif %}
+
+<section class="settings-summary" aria-label="Resumo da configuração">
+  <div class="settings-summary__item">
+    <span class="micro-label">Provedor de busca</span>
+    <span class="settings-summary__value">{{ settings.search_provider }}</span>
+    <span class="settings-summary__note">{{ settings.search_max_results }} resultados por busca</span>
+  </div>
+  <div class="settings-summary__item">
+    <span class="micro-label">Modelo de pesquisa</span>
+    <span class="settings-summary__value">{{ settings.research_model or settings.llm_model or 'não definido' }}</span>
+    <span class="settings-summary__note">escopo, plano, rodadas e revisão</span>
+  </div>
+  <div class="settings-summary__item">
+    <span class="micro-label">Modelo de escrita</span>
+    <span class="settings-summary__value">{{ settings.writing_model or settings.llm_model or 'não definido' }}</span>
+    <span class="settings-summary__note">redação e polimento</span>
+  </div>
+  <div class="settings-summary__item">
+    <span class="micro-label">Orçamento hoje</span>
+    <span class="settings-summary__value">{{ used }} / {{ settings.daily_llm_call_limit }}</span>
+    <span class="settings-summary__note">{{ remaining }} restantes</span>
+  </div>
+  <div class="settings-summary__item">
+    <span class="micro-label">Webhook</span>
+    <span class="settings-summary__value">{{ 'ativo' if settings.webhook_url else 'desligado' }}</span>
+    <span class="settings-summary__note">{{ settings.webhook_url or 'notificação de conclusão opcional' }}</span>
+  </div>
+</section>
+
+<form method="post" action="{{ url_for('web.settings_save', token=request.args.get('token')) }}" class="settings-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <div class="settings-grid">
+    <section class="settings-card glass settings-card--wide" id="integracoes">
+      <h2 class="settings-card__title">Integrações</h2>
+      <p class="settings-card__hint">Webhook de conclusão: a aplicação envia um POST quando uma execução termina (ou falha/cancela). O receptor local grava os payloads em <code>logs/webhook/</code>.</p>
+      <div class="settings-fields">
+        {{ text('integrations.app_token_env', 'Variável com o APP_TOKEN (opcional)', 'APP_TOKEN') }}
+        {{ text('integrations.webhook_url', 'Webhook de conclusão (opcional)', 'http://127.0.0.1:5001/webhook') }}
+      </div>
+      <div class="settings-inline">
+        <span class="status {% if settings.webhook_url %}status--completed{% endif %}">
+          {{ 'Entrega configurada' if settings.webhook_url else 'Webhook desligado' }}
+        </span>
+        <span class="hint">Receptor local: <code>python tools/webhook_receiver.py</code> · logs em <code>logs/webhook/</code></span>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-secondary btn-small" formaction="{{ url_for('web.settings_test_webhook', token=request.args.get('token')) }}">Testar webhook</button>
+        <span class="hint">Envia um payload de teste para a URL acima, sem salvar o formulário.</span>
+      </div>
+    </section>
+
+    <section class="settings-card glass" id="llm">
+      <h2 class="settings-card__title">LLM</h2>
+      <p class="settings-card__hint">Endpoint compartilhado, compatível com a API OpenAI.</p>
+      <div class="settings-fields">
+        {{ text('llm.base_url', 'Base URL da API', 'https://openrouter.ai/api/v1', full=true) }}
+        {{ text('llm.api_key_env', 'Variável com a chave do LLM', 'LLM_API_KEY', full=true) }}
+      </div>
+    </section>
+
+    <section class="settings-card glass" id="modelos">
+      <h2 class="settings-card__title">Modelos por estágio</h2>
+      <p class="settings-card__hint">O modelo de cada estágio segue a precedência: override do estágio → grupo → <code>LLM_MODEL</code> do <code>.env</code>. Não é preciso preencher os dois grupos: “Pesquisa” cobre escopo, entrevista, plano, rodadas e revisão; “Escrita” cobre redação e polimento.</p>
+      <div class="settings-fields">
+        {{ text('llm.models.research', 'Modelo do grupo de pesquisa', 'vendor/modelo-forte', full=true) }}
+        {{ text('llm.models.writing', 'Modelo do grupo de escrita', 'vendor/modelo-econômico', full=true) }}
+      </div>
+      <p class="hint">Override por estágio (opcional, vence o grupo):</p>
+      <div class="settings-fields">
+        {% for stage in ('scope', 'interview', 'plan', 'round', 'review', 'write', 'polish') %}
+          {{ text('llm.models.overrides.' + stage, stage) }}
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="settings-card glass settings-card--wide" id="endpoints">
+      <h2 class="settings-card__title">Endpoints alternativos</h2>
+      <p class="settings-card__hint">Deixe vazio para usar o endpoint compartilhado. Cada estágio tem dois campos porque um endpoint é a URL + o nome da variável da chave — isto não define o modelo. Com endpoints explícitos não há herança da chave compartilhada — um grupo sem chave é recusado na verificação de prontidão.</p>
+      <div class="settings-fields">
+        {{ text('llm.endpoints.research.base_url', 'Base URL — pesquisa') }}
+        {{ text('llm.endpoints.research.api_key_env', 'Variável da chave — pesquisa') }}
+        {{ text('llm.endpoints.writing.base_url', 'Base URL — escrita') }}
+        {{ text('llm.endpoints.writing.api_key_env', 'Variável da chave — escrita') }}
+      </div>
+      <p class="hint">Por estágio individual (têm prioridade sobre os grupos):</p>
+      <div class="settings-fields">
+        {% for stage in ('scope', 'interview', 'plan', 'round', 'review', 'write', 'polish') %}
+          {{ text('llm.endpoints.' + stage + '.base_url', 'Base URL — ' + stage) }}
+          {{ text('llm.endpoints.' + stage + '.api_key_env', 'Variável da chave — ' + stage) }}
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="settings-card glass" id="busca">
+      <h2 class="settings-card__title">Busca</h2>
+      <p class="settings-card__hint">DuckDuckGo não exige chave; SearXNG usa uma instância local; Tavily usa a cota da API.</p>
+      <div class="settings-fields">
+        {{ select('search.provider', 'Provedor ativo', ('duckduckgo', 'searxng', 'tavily')) }}
+        {{ number('search.duckduckgo.max_results', 'DuckDuckGo — máximo') }}
+        {{ text('search.searxng.base_url', 'SearXNG: URL da instância', 'http://127.0.0.1:8888', full=true) }}
+        {{ text('search.tavily.api_key_env', 'Tavily — variável da chave', 'TAVILY_API_KEY') }}
+        {{ select('search.tavily.depth', 'Tavily — profundidade', ('basic', 'advanced')) }}
+        {{ number('search.tavily.max_results', 'Tavily — máximo') }}
+      </div>
+    </section>
+
+    <section class="settings-card glass" id="pipeline">
+      <h2 class="settings-card__title">Pipeline</h2>
+      <p class="settings-card__hint">Limites de execução. Valores menores gastam menos cota e produzem relatórios menores.</p>
+      <div class="settings-fields">
+        {{ number('pipeline.max_rounds', 'Máximo de rodadas') }}
+        {{ number('pipeline.max_tool_steps', 'Máximo de passos do laço') }}
+        {{ number('pipeline.concurrency', 'Concorrência (paralelo)') }}
+        {{ number('pipeline.hard_timeout', 'Tempo máximo por rodada (s)') }}
+      </div>
+    </section>
+
+    <section class="settings-card glass" id="orcamento">
+      <h2 class="settings-card__title">Orçamento</h2>
+      <p class="settings-card__hint">Controle explícito de custo. O limite diário sempre vale; 0 nas chamadas por execução significa sem limite.</p>
+      <div class="settings-fields">
+        {{ number('budget.max_llm_calls', 'Chamadas LLM por execução') }}
+        {{ number('budget.max_search_calls', 'Buscas por execução') }}
+        {{ number('budget.daily_llm_call_limit', 'Limite diário de chamadas LLM') }}
+        {{ number('budget.requests_per_minute', 'Requisições por minuto (eco)') }}
+      </div>
+    </section>
+
+    <section class="settings-card glass" id="saida">
+      <h2 class="settings-card__title">Saída</h2>
+      <p class="settings-card__hint">Formato e conteúdo do relatório gerado.</p>
+      <div class="settings-fields">
+        {{ text('output.language', 'Idioma do relatório', 'pt-BR', full=true) }}
+      </div>
+      <input type="hidden" name="output.__present" value="1">
+      {{ checkbox('output.use_tool_calling', 'Usar function calling (desmarque para JSON em texto)') }}
+      {{ checkbox('output.store_reasoning', 'Persistir raciocínio (nunca aparece na interface)') }}
+      {{ checkbox('output.include_images', 'Incluir imagens da busca por padrão') }}
+    </section>
+  </div>
+
+  <div class="settings-actions">
+    <button type="submit" class="btn btn-primary">Salvar em meridian.json</button>
+    <span class="hint">O arquivo é validado antes de gravar — um erro de validação mantém a configuração anterior intacta.</span>
+  </div>
+</form>
+
+<section class="settings-danger glass" aria-labelledby="redefinir">
+  <h2 class="settings-card__title" id="redefinir">Redefinir configuração</h2>
+  <p class="settings-card__hint">Remove o <code>meridian.json</code> e volta aos padrões do código. Chaves de API no <code>.env</code> não são afetadas.</p>
+  <form method="post" action="{{ url_for('web.settings_reset', token=request.args.get('token')) }}" onsubmit="return confirm('Remover meridian.json e voltar aos padrões?');">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn btn-danger">Redefinir configuração</button>
+  </form>
+</section>
+{% endblock %}

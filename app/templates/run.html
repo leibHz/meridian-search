@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}Execução · Meridian Search{% endblock %}
+{% block content %}
+<div class="run-head">
+  <div>
+    <h1>{{ run.topic }}</h1>
+    <p>{{ run.id }} · {{ run.style }} · {{ run.mode }} · perfil {{ run.profile }}</p>
+  </div>
+  {% if run.status in ("pending", "running") %}
+  <form method="post" action="{{ url_for('web.cancel_run', run_id=run.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn btn-danger" type="submit">Cancelar</button>
+  </form>
+  {% endif %}
+</div>
+
+<div class="run-grid">
+  <section class="panel glass" aria-labelledby="etapas">
+    <h2 id="etapas">Etapas</h2>
+    <p class="hint" id="run-status" aria-live="polite">Estado: {{ run.status|status_label }}</p>
+    <ol class="steps">
+      {% for step in steps %}
+      <li class="step step--{{ step.state }}" data-step="{{ step.name }}">
+        <span class="step-marker" aria-hidden="true"></span>
+        <span class="step-name">{{ step.name }}</span>
+        <span class="step-state">
+          {%- if step.state == "running" %}Em andamento
+          {%- elif step.state == "done" %}Concluída
+          {%- elif step.state == "failed" %}Falhou
+          {%- elif step.state == "cancelled" %}Cancelada
+          {%- else %}Pendente{% endif -%}
+        </span>
+        {% if step.cause %}<p class="step-cause">{{ step.cause }}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+
+  <section class="panel" aria-labelledby="contadores">
+    <h2 id="contadores">Progresso</h2>
+    <div class="counters">
+      <div class="counter"><span class="counter-value" id="c-rounds">{{ counters.get("rounds", 0) }}</span><span class="counter-label">Rodadas</span></div>
+      <div class="counter"><span class="counter-value" id="c-queries">{{ counters.get("queries", 0) }}</span><span class="counter-label">Consultas</span></div>
+      <div class="counter"><span class="counter-value" id="c-urls">{{ counters.get("urls", 0) }}</span><span class="counter-label">URLs analisadas</span></div>
+      <div class="counter"><span class="counter-value" id="c-calls">{{ counters.get("calls", 0) }}</span><span class="counter-label">Chamadas</span></div>
+    </div>
+    <h3 class="section-gap">Registro de eventos</h3>
+    <div class="event-log" id="event-log" role="log" aria-label="Registro de eventos da execução">
+      {%- for event in events %}
+      <span class="event-line"><strong>{{ event.seq }}</strong> {{ event.stage|stage_label }} {{ event.state|state_label }}{% if event.message %} — {{ event.message }}{% endif %}</span>
+      {%- endfor %}
+    </div>
+    {% if run.status == "completed" %}
+    <p class="hint"><a href="{{ url_for('web.report_page', run_id=run.id) }}">Abrir o relatório</a></p>
+    {% endif %}
+  </section>
+</div>
+
+<script>
+(function () {
+  var runId = "{{ run.id }}";
+  var lastSeq = {{ events[-1].seq if events else 0 }};
+  var terminal = {{ 'true' if run.status in ("completed", "failed", "cancelled") else 'false' }};
+  var polling = false;
+
+  var STAGES = { scope: "Escopo", interview: "Entrevistas", plan: "Plano", round: "Rodadas",
+    review: "Revisão", write: "Redação", polish: "Polimento", verify: "Verificação",
+    export: "Exportação", run: "Execução" };
+  function stageLabel(stage) { return STAGES[stage] || stage; }
+  function stateLabel(state) {
+    if (state === "running") { return "em andamento"; }
+    if (state === "done" || state === "completed") { return "concluída"; }
+    if (state === "failed") { return "falhou"; }
+    if (state === "cancelled") { return "cancelada"; }
+    if (state === "pending") { return "na fila"; }
+    return state;
+  }
+
+  function applyEvent(event) {
+    if (event.seq <= lastSeq) { return; }
+    lastSeq = event.seq;
+    var counters = event.counters || {};
+    if (counters.rounds !== undefined) { document.getElementById("c-rounds").textContent = counters.rounds; }
+    if (counters.queries !== undefined) { document.getElementById("c-queries").textContent = counters.queries; }
+    if (counters.urls !== undefined) { document.getElementById("c-urls").textContent = counters.urls; }
+    if (counters.calls !== undefined) { document.getElementById("c-calls").textContent = counters.calls; }
+    var log = document.getElementById("event-log");
+    var line = document.createElement("span");
+    line.className = "event-line";
+    var text = event.seq + " " + stageLabel(event.stage) + " " + stateLabel(event.state);
+    if (event.message) { text += " — " + event.message; }
+    line.textContent = text;
+    log.appendChild(line);
+    log.scrollTop = log.scrollHeight;
+
+    document.querySelectorAll(".steps li").forEach(function (item) {
+      var name = item.getAttribute("data-step");
+      var stages = { "Escopo": ["scope"], "Entrevistas": ["interview"], "Plano": ["plan"],
+        "Rodadas": ["round", "review"], "Redação": ["write", "polish"],
+        "Verificação": ["verify"], "Exportação": ["export"] };
+      if (stages[name] && stages[name].indexOf(event.stage) !== -1) {
+        item.className = "step step--" + event.state;
+        item.querySelector(".step-state").textContent = stateLabel(event.state);
+      }
+    });
+    var status = document.getElementById("run-status");
+    if (status) { status.textContent = "Estado: " + stateLabel(event.state); }
+    if (event.stage === "run" && (event.state === "completed" || event.state === "failed" || event.state === "cancelled")) {
+      terminal = true;
+    }
+  }
+
+  function poll() {
+    if (terminal) { return; }
+    fetch("/api/v1/runs/" + runId + "/events?after=" + lastSeq, { headers: { "Accept": "application/json" } })
+      .then(function (response) { return response.json(); })
+      .then(function (payload) {
+        (payload.events || []).forEach(applyEvent);
+      })
+      .catch(function () { /* retry on the next tick */ });
+  }
+
+  if (window.EventSource && !terminal) {
+    var source = new EventSource("/runs/" + runId + "/events?after=" + lastSeq);
+    source.addEventListener("progress", function (message) {
+      applyEvent(JSON.parse(message.data));
+    });
+    source.addEventListener("done", function () {
+      source.close();
+      terminal = true;
+      if (!polling) { polling = true; poll(); }
+    });
+    source.onerror = function () {
+      source.close();
+      if (!polling) { polling = true; setInterval(poll, 2000); poll(); }
+    };
+  } else if (!terminal) {
+    if (!polling) { polling = true; setInterval(poll, 2000); poll(); }
+  }
+})();
+</script>
+{% endblock %}

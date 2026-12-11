@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Início · Meridian Search{% endblock %}
+{% block content %}
+<h1 class="page-title">Pesquisa profunda com citações verificadas</h1>
+<p class="page-subtitle">Informe um tema. O relatório sai em HTML autocontido</p>
+
+<div class="home-grid">
+  <section class="panel" aria-labelledby="nova-pesquisa">
+    <h2 id="nova-pesquisa">Nova pesquisa</h2>
+    <form method="post" action="{{ url_for('web.create_run') }}" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="topic">Tema</label>
+        <textarea id="topic" name="topic" rows="3" maxlength="500" required
+                  placeholder="Ex.: energia solar residencial no Brasil"></textarea>
+        <p class="hint">Até 500 caracteres. O tema é tratado como texto, nunca como caminho ou comando.</p>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="style">Estilo do relatório</label>
+          <select id="style" name="style">
+            <option value="blog" selected>Blog</option>
+            <option value="technical">Técnico</option>
+            <option value="executive">Executivo</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="mode">Modo de execução</label>
+          <select id="mode" name="mode">
+            <option value="parallel" selected>Paralelo</option>
+            <option value="eco">Eco</option>
+          </select>
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="language">Idioma</label>
+          <select id="language" name="language">
+            <option value="pt-BR" {% if output_language == 'pt-BR' %}selected{% endif %}>Português (Brasil)</option>
+            <option value="en" {% if output_language == 'en' %}selected{% endif %}>English</option>
+            <option value="es" {% if output_language == 'es' %}selected{% endif %}>Español</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="profile">Perfil</label>
+          <select id="profile" name="profile">
+            <option value="normal" selected>Normal</option>
+            <option value="live-test">Live test (2 perspectivas, 1 turno, 1 rodada, 3 seções, 40 chamadas)</option>
+          </select>
+        </div>
+      </div>
+      <label class="check">
+        <input type="hidden" name="include_images_field" value="1">
+        <input type="checkbox" name="include_images" value="yes" {% if include_images %}checked{% endif %}>
+        Incluir imagens da busca
+      </label>
+      <p class="hint">Toda pesquisa usa a cota da API (LLM e busca). O perfil live-test limita a execução a 40 chamadas.</p>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">Iniciar pesquisa</button>
+        <span class="hint">Execução local, um trabalho por vez.</span>
+      </div>
+    </form>
+  </section>
+
+  <aside class="panel" aria-labelledby="execucoes-recentes">
+    <h2 id="execucoes-recentes">Execuções recentes</h2>
+    {% if runs %}
+    <ul class="run-list">
+      {% for run in runs %}
+      <li>
+        <a href="{{ url_for('web.run_page', run_id=run.id) }}">{{ run.topic }}</a>
+        <span class="run-meta">{{ run.status|status_label }} · {{ run.created_at[:16].replace('T', ' ') }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">Nenhuma pesquisa ainda. Digite um tema ao lado.</p>
+    {% endif %}
+
+    <h3 class="section-gap">Orçamento do dia</h3>
+    <dl>
+      <div class="stat-inline"><dt>Chamadas usadas</dt><dd>{{ used }}</dd></div>
+      <div class="stat-inline"><dt>Limite diário</dt><dd>{{ daily_limit }}</dd></div>
+      <div class="stat-inline"><dt>Restantes</dt><dd>{{ remaining }}</dd></div>
+    </dl>
+    <p class="hint">Os limites vêm do .env. Esta página é apenas leitura.</p>
+  </aside>
+</div>
+{% endblock %}

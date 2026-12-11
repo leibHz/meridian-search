@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block title %}Agendamento · Meridian Search{% endblock %}
+{% block content %}
+<h1 class="page-title">Agendamento</h1>
+<p class="page-subtitle">Tópicos recorrentes. Cada execução agendada é uma pesquisa live e usa a cota da API sem confirmação, dentro do limite diário.</p>
+
+{% if not live_ready %}
+<div class="callout callout--bad" role="note">
+  <span class="callout__label">Configuração pendente</span>
+  <p>{{ live_reason }} Enquanto isso, as execuções agendadas serão recusadas.</p>
+</div>
+{% endif %}
+
+<div class="home-grid">
+  <section class="panel" aria-labelledby="novo-agendamento">
+    <h2 id="novo-agendamento">Novo agendamento</h2>
+    <form method="post" action="{{ url_for('scheduler.create_schedule') }}" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="topic">Tema</label>
+        <textarea id="topic" name="topic" rows="2" maxlength="500" required></textarea>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="style">Estilo</label>
+          <select id="style" name="style">
+            <option value="blog" selected>Blog</option>
+            <option value="technical">Técnico</option>
+            <option value="executive">Executivo</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="mode">Modo</label>
+          <select id="mode" name="mode">
+            <option value="parallel" selected>Paralelo</option>
+            <option value="eco">Eco</option>
+          </select>
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="language">Idioma</label>
+          <select id="language" name="language">
+            <option value="pt-BR" {% if output_language == 'pt-BR' %}selected{% endif %}>Português (Brasil)</option>
+            <option value="en" {% if output_language == 'en' %}selected{% endif %}>English</option>
+            <option value="es" {% if output_language == 'es' %}selected{% endif %}>Español</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="profile">Perfil</label>
+          <select id="profile" name="profile">
+            <option value="normal" selected>Normal</option>
+          </select>
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="cadence">Cadência</label>
+          <select id="cadence" name="cadence">
+            <option value="daily" selected>Diária</option>
+            <option value="interval">Por intervalo</option>
+            <option value="weekly">Semanal</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="interval_minutes">Intervalo (minutos)</label>
+          <input type="text" id="interval_minutes" name="interval_minutes" inputmode="numeric" placeholder="60">
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="at_time">Horário (HH:MM)</label>
+          <input type="text" id="at_time" name="at_time" placeholder="09:00">
+        </div>
+        <div class="field">
+          <label for="weekday">Dia da semana (semanal)</label>
+          <select id="weekday" name="weekday">
+            {% for day in weekdays %}
+            <option value="{{ day }}">{{ {"mon":"Segunda","tue":"Terça","wed":"Quarta","thu":"Quinta","fri":"Sexta","sat":"Sábado","sun":"Domingo"}[day] }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <label class="check">
+        <input type="checkbox" name="include_images" value="yes" checked>
+        Incluir imagens da busca
+      </label>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">Criar agendamento</button>
+      </div>
+    </form>
+  </section>
+
+  <aside class="panel" aria-labelledby="lista-agendamentos">
+    <h2 id="lista-agendamentos">Agendamentos</h2>
+    {% if schedules %}
+    <ul class="run-list">
+      {% for schedule in schedules %}
+      <li>
+        <div>
+          <a href="{{ url_for('web.history') }}?q={{ schedule.topic }}">{{ schedule.topic }}</a>
+          <div class="run-meta">
+            {{ schedule.cadence }}{% if schedule.cadence == 'interval' %} · {{ schedule.interval_minutes }} min{% endif %}
+            {%- if schedule.cadence != 'interval' %} · {{ schedule.at_time }}{% endif %}
+            {%- if schedule.cadence == 'weekly' %} · {{ schedule.weekday }}{% endif %}
+            · {{ 'ativo' if schedule.enabled else 'inativo' }}
+          </div>
+        </div>
+        <div class="actions">
+          <form method="post" action="{{ url_for('scheduler.run_schedule', schedule_id=schedule.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-secondary btn-small" type="submit">Executar agora</button>
+          </form>
+          <form method="post" action="{{ url_for('scheduler.toggle_schedule', schedule_id=schedule.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-secondary btn-small" type="submit">{{ 'Desativar' if schedule.enabled else 'Ativar' }}</button>
+          </form>
+          <form method="post" action="{{ url_for('scheduler.delete_schedule', schedule_id=schedule.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-danger btn-small" type="submit">Excluir</button>
+          </form>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">Nenhum agendamento ainda. Crie um ao lado.</p>
+    {% endif %}
+    <p class="hint">O scheduler roda no processo do aplicativo e recarrega os agendamentos persistidos a cada início.</p>
+  </aside>
+</div>
+{% endblock %}
