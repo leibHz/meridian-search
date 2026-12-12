@@ -23,3 +23,6 @@ ddgs==9.16.1
 pytest==9.1.1
 pytest-socket==0.8.1
 pytest-cov==7.1.0
+
+# database for time zones
+tzdata
