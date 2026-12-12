@@ -104,16 +104,27 @@ class Settings(BaseSettings):
         """Resolve `(base_url, api_key)` for one stage.
 
         A stage (or group) endpoint override wins; any part it omits is
-        inherited from the shared endpoint.
+        inherited from the shared endpoint. If an endpoint explicitly names
+        an API-key environment variable but that variable is unresolved, keep
+        the key empty so readiness validation can report the missing secret.
         """
         if not self.stage_endpoints:
-            # Legacy single-endpoint configuration (no meridian.json endpoints).
             return self.llm_base_url, self.llm_api_key
-        # With explicit endpoints there is NO fallback to the shared key:
-        # an unconfigured group/stage is undefined and readiness refuses it.
+
         group = "research" if stage in RESEARCH_STAGES else "writing"
         entry = self.stage_endpoints.get(stage) or self.stage_endpoints.get(group) or {}
-        return entry.get("base_url", ""), entry.get("api_key", "")
+
+        base_url = entry.get("base_url") or self.llm_base_url
+
+        # An explicitly configured key variable must resolve on its own.
+        # Otherwise, an endpoint that only overrides the URL inherits the
+        # shared API key, matching the settings UI's documented behavior.
+        if "api_key_env" in entry:
+            api_key = entry.get("api_key", "")
+        else:
+            api_key = entry.get("api_key") or self.llm_api_key
+
+        return base_url, api_key
 
     @field_validator(
         "max_tool_steps", "max_rounds", "concurrency", "hard_timeout", mode="before"
@@ -241,3 +252,4 @@ def load_settings(root: Path) -> Settings:
     for name in ("store_reasoning", "use_tool_calling", "include_images"):
         update[name] = output.get(name, getattr(defaults, name))
     return settings.model_copy(update=update)
+    
