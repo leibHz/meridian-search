@@ -33,6 +33,7 @@ from core.rules import evaluate_live
 from core.trace import ensure_run_folder, generate_run_id
 from services.presets import KNOWN_STYLES
 from services.profiles import DEFAULT_PROFILE, PROFILES, apply_profile, load_profile
+from services.streaming import StreamHub
 
 TERMINAL_STATUSES = ("completed", "failed", "cancelled")
 
@@ -53,25 +54,25 @@ def resolve_language(value: str | None, settings: Settings) -> str:
     """Per-run language: explicit choice, else OUTPUT_LANGUAGE, else pt-BR."""
     language = (value or getattr(settings, "output_language", "") or "pt-BR").strip()
     if not language or len(language) > 32:
-        raise ValueError("Idioma inválido.")
+        raise ValueError("Invalid language.")
     return language
 
 
 def validate_spec(spec: RunSpec) -> None:
-    """Fail-closed request validation with direct pt-BR messages (DSGN-07)."""
+    """Fail-closed request validation with direct messages (DSGN-07)."""
     topic = (spec.topic or "").strip()
     if not topic:
-        raise ValueError("Informe um tema para a pesquisa.")
+        raise ValueError("Enter a topic for the research.")
     if len(topic) > 500:
-        raise ValueError("O tema precisa ter no máximo 500 caracteres.")
+        raise ValueError("The topic must be at most 500 characters.")
     if spec.style not in KNOWN_STYLES:
-        raise ValueError("Estilo de relatório desconhecido.")
+        raise ValueError("Unknown report style.")
     if spec.mode not in ("parallel", "eco"):
-        raise ValueError("Modo de execução desconhecido.")
+        raise ValueError("Unknown execution mode.")
     if spec.profile not in PROFILES:
-        raise ValueError("Perfil de execução desconhecido.")
+        raise ValueError("Unknown run profile.")
     if len(spec.language) > 32:
-        raise ValueError("Idioma inválido.")
+        raise ValueError("Invalid language.")
 
 
 class JobRunner:
@@ -87,12 +88,14 @@ class JobRunner:
         max_workers: int = 1,
         synchronous: bool = False,
         config_root: Path | None = None,
+        stream_hub: StreamHub | None = None,
     ) -> None:
         self.settings = settings
         self.config_error: str | None = None
         self.config_root = Path(config_root) if config_root is not None else None
         self.data_root = Path(data_root)
         self.db_path = Path(db_path)
+        self.stream_hub = stream_hub
         # None = the real PipelineRunner (live providers). Tests pass a
         # factory that builds a runner with scripted providers instead.
         self._runner_factory = runner_factory
@@ -118,7 +121,7 @@ class JobRunner:
         built, so there is nothing to check.
         """
         if self.config_error:
-            return False, f"meridian.json inválido: {self.config_error}"
+            return False, f"invalid meridian.json: {self.config_error}"
         if not self.uses_live_providers:
             return True, "ok"
         decision = evaluate_live(self.settings)
@@ -138,7 +141,7 @@ class JobRunner:
             return
         _data, error = load_raw(self.config_root)
         if error:
-            raise ValueError(f"meridian.json inválido: {error}")
+            raise ValueError(f"invalid meridian.json: {error}")
         from app.config import load_settings
 
         self.settings = load_settings(self.config_root)
@@ -146,7 +149,7 @@ class JobRunner:
     def submit(self, spec: RunSpec) -> Run:
         """Validate, persist a pending run and queue it.
 
-        Raises ValueError (pt-BR reason) when the live configuration is
+        Raises ValueError when the live configuration is
         incomplete — nothing is persisted or queued in that case.
         """
         validate_spec(spec)
@@ -167,14 +170,19 @@ class JobRunner:
             status="pending",
         )
         self.store.create(run)
-        self.events.append(run.id, "run", "pending", message="execução na fila")
+        self.events.append(run.id, "run", "pending", message="run queued")
         cancel_event = threading.Event()
         with self._lock:
             self._cancel_events[run.id] = cancel_event
+        # Snapshot the effective settings for this run: a later reload for a
+        # queued run must not mutate this run's configuration/webhook target.
+        run_settings = self.settings
         if self._synchronous:
-            self._execute(run.id, spec, cancel_event)
+            self._execute(run.id, spec, cancel_event, run_settings)
         else:
-            self._executor.submit(self._execute, run.id, spec, cancel_event)  # type: ignore[union-attr]
+            self._executor.submit(  # type: ignore[union-attr]
+                self._execute, run.id, spec, cancel_event, run_settings
+            )
         return run
 
     def cancel(self, run_id: str) -> bool:
@@ -190,7 +198,7 @@ class JobRunner:
         if context is not None:
             context.cancelled = True
         if run.status in ("pending", "running"):
-            self.events.append(run_id, "run", "cancelled", message="cancelamento solicitado")
+            self.events.append(run_id, "run", "cancelled", message="cancellation requested")
             if run.status == "pending":
                 self.store.update(
                     run_id, status="cancelled", finished_at=utc_now_iso()
@@ -223,59 +231,87 @@ class JobRunner:
 
         return callback
 
-    def _execute(self, run_id: str, spec: RunSpec, cancel_event: threading.Event) -> None:
+    def _stream_event(self, run_id: str):
+        def callback(event: dict) -> None:
+            if self.stream_hub is None:
+                return
+            payload = dict(event)
+            payload["run_id"] = run_id
+            self.stream_hub.publish(run_id, payload)
+
+        return callback
+
+    def _record_event(self, run_id: str):
+        def callback(kind: str, stage: str, state: str, payload: dict) -> None:
+            self.events.append(run_id, stage, state, kind=kind, payload=payload)
+
+        return callback
+
+    def _cleanup_run(self, run_id: str) -> None:
+        with self._lock:
+            self._contexts.pop(run_id, None)
+            self._cancel_events.pop(run_id, None)
+
+    def _execute(
+        self,
+        run_id: str,
+        spec: RunSpec,
+        cancel_event: threading.Event,
+        base_settings: Settings | None = None,
+    ) -> None:
         run = self.store.get(run_id)
         if run is None:
+            self._cleanup_run(run_id)
             return
+        settings = base_settings if base_settings is not None else self.settings
         if cancel_event.is_set():
-            self.store.update(run_id, status="cancelled", finished_at=utc_now_iso())
-            self.events.append(run_id, "run", "cancelled", message="execução cancelada")
+            status = "cancelled"
+            if run.status not in TERMINAL_STATUSES:
+                self.store.update(
+                    run_id, status=status, finished_at=utc_now_iso()
+                )
+                self.events.append(run_id, "run", status, message="run cancelled")
+            self._cleanup_run(run_id)
+            self._fire_webhook(run_id, status, spec, None, settings=settings)
             return
         self.store.update(run_id, status="running")
-        self.events.append(run_id, "run", "running", message="execução iniciada")
-
-        profile = load_profile(spec.profile)
-        settings = apply_profile(self.settings, profile)
-        language = resolve_language(spec.language, settings)
-        # The run-scoped copy carries the effective language into every agent
-        # prompt without mutating the app-wide Settings.
-        settings = settings.model_copy(update={"output_language": language})
-        run_dir = ensure_run_folder(self.data_root, run_id)
-        try:
-            runner = (self._runner_factory or PipelineRunner)(
-                settings=settings,
-                data_root=self.data_root,
-            )
-        except Exception as exc:  # noqa: BLE001 — construction failure is a run state
-            with self._lock:
-                self._cancel_events.pop(run_id, None)
-            self.store.update(
-                run_id, status="failed", finished_at=utc_now_iso(), error=str(exc)
-            )
-            self.events.append(run_id, "run", "failed", message=str(exc))
-            return
-        context = RunContext(
-            run_id=run_id,
-            run_dir=run_dir,
-            settings=settings,
-            topic=spec.topic.strip(),
-            style=spec.style,
-            mode=profile.mode if spec.profile != "normal" else spec.mode,
-            language=language,
-            briefing=None,
-            max_perspectives=profile.max_perspectives,
-            interview_turns=profile.interview_turns,
-            max_sections=profile.max_sections,
-            progress=self._progress(run_id),
-        )
-        with self._lock:
-            self._contexts[run_id] = context
-        if cancel_event.is_set():
-            context.cancelled = True
+        self.events.append(run_id, "run", "running", message="run started")
 
         status = "completed"
         error: str | None = None
+        context: RunContext | None = None
         try:
+            profile = load_profile(spec.profile)
+            effective = apply_profile(settings, profile)
+            language = resolve_language(spec.language, effective)
+            # The run-scoped copy carries the effective language into every
+            # agent prompt without mutating the app-wide Settings.
+            effective = effective.model_copy(update={"output_language": language})
+            run_dir = ensure_run_folder(self.data_root, run_id)
+            runner = (self._runner_factory or PipelineRunner)(
+                settings=effective,
+                data_root=self.data_root,
+            )
+            context = RunContext(
+                run_id=run_id,
+                run_dir=run_dir,
+                settings=effective,
+                topic=spec.topic.strip(),
+                style=spec.style,
+                mode=profile.mode if spec.profile != "normal" else spec.mode,
+                language=language,
+                briefing=None,
+                max_perspectives=profile.max_perspectives,
+                interview_turns=profile.interview_turns,
+                max_sections=profile.max_sections,
+                progress=self._progress(run_id),
+                stream_emit=self._stream_event(run_id),
+                record_event=self._record_event(run_id),
+            )
+            with self._lock:
+                self._contexts[run_id] = context
+            if cancel_event.is_set():
+                context.cancelled = True
             runner.execute(context)
             if context.cancelled:
                 status = "cancelled"
@@ -286,36 +322,51 @@ class JobRunner:
                 # with the specific pt-BR reason — never a fake completion.
                 status = "failed"
                 error = context.stopped_reason or (
-                    f"a execução parou na etapa {context.stopped_stage} — veja o trace"
+                    f"the run stopped at stage {context.stopped_stage} — see the trace"
                 )
         except Exception as exc:  # noqa: BLE001 — a job failure is a run state
             status = "failed"
             error = str(exc)
-            self.events.append(run_id, "run", "failed", message=error)
         finally:
-            with self._lock:
-                self._contexts.pop(run_id, None)
-                self._cancel_events.pop(run_id, None)
-            partial_reason = context.partial.reason if context.partial is not None else None
-            self.store.update(
-                run_id,
-                status=status,
-                finished_at=utc_now_iso(),
-                error=error,
-                partial_reason=partial_reason,
+            self._cleanup_run(run_id)
+            partial_reason = (
+                context.partial.reason
+                if context is not None and context.partial is not None
+                else None
             )
-            self.events.append(
-                run_id,
-                "run",
-                "completed" if status == "completed" else status,
-                message=partial_reason or error,
+            if self.store.get(run_id) is not None:
+                # Persist the terminal event BEFORE flipping the run status so
+                # SSE never observes a terminal status without its event.
+                self.events.append(
+                    run_id,
+                    "run",
+                    "completed" if status == "completed" else status,
+                    message=partial_reason or error,
+                )
+                self.store.update(
+                    run_id,
+                    status=status,
+                    finished_at=utc_now_iso(),
+                    error=error,
+                    partial_reason=partial_reason,
+                )
+            self._fire_webhook(
+                run_id, status, spec, partial_reason, settings=settings
             )
-            self._fire_webhook(run_id, status, spec, partial_reason)
 
     # ---------- completion webhook (APP-07, optional) ----------
 
-    def _fire_webhook(self, run_id: str, status: str, spec: RunSpec, partial: str | None) -> None:
-        url = getattr(self.settings, "webhook_url", "")
+    def _fire_webhook(
+        self,
+        run_id: str,
+        status: str,
+        spec: RunSpec,
+        partial: str | None,
+        *,
+        settings: Settings | None = None,
+    ) -> None:
+        source = settings if settings is not None else self.settings
+        url = getattr(source, "webhook_url", "")
         if not url:
             return
         payload = json.dumps(

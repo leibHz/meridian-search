@@ -71,6 +71,8 @@ CREATE TABLE IF NOT EXISTS events (
     state TEXT NOT NULL,
     message TEXT,
     counters TEXT,
+    kind TEXT NOT NULL DEFAULT 'progress',
+    payload TEXT,
     ts REAL NOT NULL,
     UNIQUE(run_id, seq)
 );
@@ -109,6 +111,18 @@ def ensure_tables(db_path: str | Path) -> None:
     """Create the D-09 tables when missing (idempotent bootstrap)."""
     with closing(connect(db_path)) as connection:
         connection.executescript(SCHEMA_SQL)
+        # Forward-compatible migration for pre-streaming databases: add the
+        # stream event columns when an older `events` table is already there.
+        columns = {
+            row[1]
+            for row in connection.execute("PRAGMA table_info(events)").fetchall()
+        }
+        if "kind" not in columns:
+            connection.execute(
+                "ALTER TABLE events ADD COLUMN kind TEXT NOT NULL DEFAULT 'progress'"
+            )
+        if "payload" not in columns:
+            connection.execute("ALTER TABLE events ADD COLUMN payload TEXT")
         connection.commit()
 
 

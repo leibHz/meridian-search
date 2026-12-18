@@ -29,6 +29,8 @@ class RunEvent:
     message: str | None = None
     counters: dict | None = None
     ts: float = 0.0
+    kind: str = "progress"
+    payload: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -38,6 +40,8 @@ class RunEvent:
             "state": self.state,
             "message": self.message,
             "counters": self.counters or {},
+            "kind": self.kind,
+            "payload": self.payload or {},
             "ts": self.ts,
         }
 
@@ -57,6 +61,8 @@ class EventStore:
         *,
         message: str | None = None,
         counters: dict | None = None,
+        kind: str = "progress",
+        payload: dict | None = None,
     ) -> RunEvent:
         if state not in EVENT_STATES:
             raise ValueError(f"estado de evento inválido: {state!r}")
@@ -69,18 +75,23 @@ class EventStore:
             ts = time.time()
             connection.execute(
                 """
-                INSERT INTO events (run_id, seq, stage, state, message, counters, ts)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO events
+                (run_id, seq, stage, state, message, counters, kind, payload, ts)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     run_id, seq, stage, state, message,
-                    json.dumps(counters or {}, ensure_ascii=False), ts,
+                    json.dumps(counters or {}, ensure_ascii=False, default=str),
+                    kind,
+                    json.dumps(payload or {}, ensure_ascii=False, default=str),
+                    ts,
                 ),
             )
             connection.commit()
         return RunEvent(
             run_id=run_id, seq=seq, stage=stage, state=state,
             message=message, counters=counters or {}, ts=ts,
+            kind=kind, payload=payload or {},
         )
 
     def list(self, run_id: str, *, after: int = 0) -> list[RunEvent]:
@@ -105,6 +116,12 @@ class EventStore:
             counters = json.loads(row["counters"] or "{}")
         except json.JSONDecodeError:
             counters = {}
+        keys = row.keys()
+        kind = row["kind"] if "kind" in keys and row["kind"] else "progress"
+        try:
+            payload = json.loads(row["payload"] or "{}") if "payload" in keys else {}
+        except json.JSONDecodeError:
+            payload = {}
         return RunEvent(
             run_id=row["run_id"],
             seq=int(row["seq"]),
@@ -113,4 +130,6 @@ class EventStore:
             message=row["message"],
             counters=counters,
             ts=float(row["ts"]),
+            kind=kind,
+            payload=payload if isinstance(payload, dict) else {},
         )

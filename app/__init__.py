@@ -42,6 +42,7 @@ from app.views.api import api_bp
 from app.views.scheduler import scheduler_bp
 from app.views.web import web_bp
 from services.scheduling import ScheduleService, ScheduleStore
+from services.streaming import StreamHub
 
 
 def create_app(
@@ -81,6 +82,19 @@ def create_app(
     app.config["DB_PATH"] = db_path
     app.config["RUN_STORE"] = RunStore(db_path)
     app.config["EVENT_STORE"] = EventStore(db_path)
+    app.config["STREAM_HUB"] = StreamHub()
+
+    # A previous process may have died mid-run. Its queue is gone with it, so
+    # close those rows honestly instead of leaving them "running" forever.
+    interrupted_reason = (
+        "Run interrupted: the application stopped before this run finished."
+    )
+    for interrupted_id in app.config["RUN_STORE"].mark_unfinished_failed(
+        interrupted_reason
+    ):
+        app.config["EVENT_STORE"].append(
+            interrupted_id, "run", "failed", message=interrupted_reason
+        )
 
     job_runner = JobRunner(
         settings=settings,
@@ -89,6 +103,7 @@ def create_app(
         runner_factory=runner_factory,
         synchronous=synchronous,
         config_root=config_root,
+        stream_hub=app.config["STREAM_HUB"],
     )
     app.config["JOB_RUNNER"] = job_runner
     job_runner.config_error = config_error
@@ -117,10 +132,10 @@ def create_app(
             and not token_ok
         ):
             if path.startswith("/api/"):
-                return jsonify({"error": "APP_TOKEN ausente ou inválido."}), 401
+                return jsonify({"error": "Missing or invalid APP_TOKEN."}), 401
             return render_template(
                 "error.html",
-                message="APP_TOKEN ausente ou inválido. Abra o app com ?token=SEU_TOKEN (valor de APP_TOKEN no .env) ou envie o cabeçalho X-App-Token.",
+                message="Missing or invalid APP_TOKEN. Open the app with ?token=YOUR_TOKEN (value of APP_TOKEN in .env) or send the X-App-Token header.",
                 status=401,
             ), 401
         if request.method == "POST" and (
@@ -131,8 +146,8 @@ def create_app(
             if not limiter.allow(key):
                 retry = limiter.retry_after(key)
                 message = (
-                    "Muitas execuções em pouco tempo. Aguarde "
-                    f"{retry} segundos e tente novamente."
+                    "Too many runs in a short time. Wait "
+                    f"{retry} seconds and try again."
                 )
                 if path.startswith("/api/"):
                     return jsonify({"error": message}), 429
@@ -141,13 +156,13 @@ def create_app(
             if path.startswith("/api/"):
                 return jsonify(
                     {
-                        "error": "Token CSRF ausente ou inválido. "
-                        "Obtenha um token em /api/v1/csrf."
+                        "error": "Missing or invalid CSRF token. "
+                        "Get a token at /api/v1/csrf."
                     }
                 ), 400
             return render_template(
                 "error.html",
-                message="A sessão expirou. Recarregue a página e tente novamente.",
+                message="Your session expired. Reload the page and try again.",
                 status=400,
             ), 400
         return None
@@ -163,33 +178,33 @@ def create_app(
 
 
 _STATUS_LABELS = {
-    "pending": "na fila",
-    "running": "em andamento",
-    "completed": "concluída",
-    "failed": "falhou",
-    "cancelled": "cancelada",
+    "pending": "queued",
+    "running": "running",
+    "completed": "completed",
+    "failed": "failed",
+    "cancelled": "cancelled",
 }
 
 _STAGE_LABELS = {
-    "scope": "Escopo",
-    "interview": "Entrevistas",
-    "plan": "Plano",
-    "round": "Rodadas",
-    "review": "Revisão",
-    "write": "Redação",
-    "polish": "Polimento",
-    "verify": "Verificação",
-    "export": "Exportação",
-    "run": "Execução",
+    "scope": "Scope",
+    "interview": "Interviews",
+    "plan": "Plan",
+    "round": "Rounds",
+    "review": "Review",
+    "write": "Writing",
+    "polish": "Polish",
+    "verify": "Verification",
+    "export": "Export",
+    "run": "Run",
 }
 
 _STATE_LABELS = {
-    "pending": "na fila",
-    "running": "em andamento",
-    "done": "concluída",
-    "completed": "concluída",
-    "failed": "falhou",
-    "cancelled": "cancelada",
+    "pending": "queued",
+    "running": "running",
+    "done": "completed",
+    "completed": "completed",
+    "failed": "failed",
+    "cancelled": "cancelled",
 }
 
 

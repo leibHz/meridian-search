@@ -1,31 +1,31 @@
 {% extends "base.html" %}
-{% block title %}Histórico · Meridian Search{% endblock %}
+{% block title %}History · Meridian Search{% endblock %}
 {% block content %}
-<h1 class="page-title">Histórico</h1>
-<p class="page-subtitle">Todas as execuções locais. Abra o relatório, baixe o pacote da execução ou exclua o registro.</p>
+<h1 class="page-title">History</h1>
+<p class="page-subtitle">All local runs. Open the report, download the run package, or delete the record.</p>
 
 <form method="get" action="{{ url_for('web.history') }}" class="form-actions" role="search">
   <div class="field field--search">
-    <label for="q">Buscar por tema</label>
-    <input type="text" id="q" name="q" value="{{ query }}" placeholder="Ex.: energia solar">
+    <label for="q">Search by topic</label>
+    <input type="text" id="q" name="q" value="{{ query }}" placeholder="e.g.: solar energy">
   </div>
-  <button class="btn btn-secondary" type="submit">Buscar</button>
-  {% if query %}<a class="btn btn-secondary" href="{{ url_for('web.history') }}">Limpar</a>{% endif %}
+  <button class="btn btn-secondary" type="submit">Search</button>
+  {% if query %}<a class="btn btn-secondary" href="{{ url_for('web.history') }}">Clear</a>{% endif %}
 </form>
 
 <div class="panel">
   {% if runs %}
-  <div class="table-wrap" tabindex="0" role="region" aria-label="Tabela de execuções">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Runs table">
     <table class="data">
       <thead>
         <tr>
-          <th scope="col">Tema</th>
-          <th scope="col">Estilo</th>
-          <th scope="col">Modo</th>
-          <th scope="col">Data</th>
-          <th scope="col">Duração</th>
-          <th scope="col">Estado</th>
-          <th scope="col">Ações</th>
+          <th scope="col">Topic</th>
+          <th scope="col">Style</th>
+          <th scope="col">Mode</th>
+          <th scope="col">Date</th>
+          <th scope="col">Duration</th>
+          <th scope="col">Status</th>
+          <th scope="col">Actions</th>
         </tr>
       </thead>
       <tbody>
@@ -39,12 +39,12 @@
           <td><span class="status status--{{ run.status }}">{{ run.status|status_label }}</span></td>
           <td>
             <div class="actions">
-              <a class="btn btn-secondary btn-small" href="{{ url_for('web.report_page', run_id=run.id) }}">Abrir</a>
-              <a class="btn btn-secondary btn-small" href="{{ url_for('web.download_package', run_id=run.id) }}">Baixar .zip</a>
+              <a class="btn btn-secondary btn-small" href="{{ url_for('web.report_page', run_id=run.id) }}">Open</a>
+              <a class="btn btn-secondary btn-small" href="{{ url_for('web.download_package', run_id=run.id) }}">Download .zip</a>
               <form method="post" action="{{ url_for('web.delete_run', run_id=run.id) }}"
-                    onsubmit="return confirm('Excluir esta execução e os artefatos dela?');">
+                    onsubmit="return confirm('Delete this run and its artifacts?');">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button class="btn btn-danger btn-small" type="submit">Excluir</button>
+                <button class="btn btn-danger btn-small" type="submit">Delete</button>
               </form>
             </div>
           </td>
@@ -54,7 +54,7 @@
     </table>
   </div>
   {% else %}
-  <p class="empty">Nenhuma execução encontrada. Digite um tema na página inicial.</p>
+  <p class="empty">No runs found. Enter a topic on the home page.</p>
   {% endif %}
 </div>
 {% endblock %}

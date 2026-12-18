@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,25 +7,25 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
 </head>
 <body>
-<a class="skip" href="#conteudo">Ir para o conteúdo</a>
+<a class="skip" href="#conteudo">Skip to content</a>
 <header class="topbar glass">
   <a class="brand" href="{{ url_for('web.index') }}">Meridian Search</a>
-  <nav aria-label="Navegação principal">
-    <a href="{{ url_for('web.index') }}" {% if request.path == '/' %}aria-current="page"{% endif %}>Início</a>
-    <a href="{{ url_for('web.history') }}" {% if request.path == '/history' %}aria-current="page"{% endif %}>Histórico</a>
-    <a href="{{ url_for('scheduler.schedules') }}" {% if request.path == '/schedules' %}aria-current="page"{% endif %}>Agendamento</a>
-    <a href="{{ url_for('web.settings_page') }}" {% if request.path == '/settings' %}aria-current="page"{% endif %}>Ajustes</a>
+  <nav aria-label="Main navigation">
+    <a href="{{ url_for('web.index') }}" {% if request.path == '/' %}aria-current="page"{% endif %}>Home</a>
+    <a href="{{ url_for('web.history') }}" {% if request.path == '/history' %}aria-current="page"{% endif %}>History</a>
+    <a href="{{ url_for('scheduler.schedules') }}" {% if request.path == '/schedules' %}aria-current="page"{% endif %}>Schedule</a>
+    <a href="{{ url_for('web.settings_page') }}" {% if request.path == '/settings' %}aria-current="page"{% endif %}>Settings</a>
   </nav>
   <span class="badge {% if live_ready %}badge--live{% endif %}">
     {% if live_ready %}<span class="badge__dot" aria-hidden="true"></span>{% endif %}
-    {{ 'LIVE' if live_ready else 'CONFIGURAÇÃO PENDENTE' }}
+    {{ 'LIVE' if live_ready else 'CONFIGURATION PENDING' }}
   </span>
 </header>
 <main id="conteudo" class="container">
 {% with messages = get_flashed_messages(with_categories=true) %}
   {% for category, message in messages %}
   <div class="callout {% if category == 'error' %}callout--bad{% else %}callout--warn{% endif %}" role="status">
-    <span class="callout__label">{{ 'Erro' if category == 'error' else 'Aviso' }}</span>
+    <span class="callout__label">{{ 'Error' if category == 'error' else 'Notice' }}</span>
     <p>{{ message }}</p>
   </div>
   {% endfor %}

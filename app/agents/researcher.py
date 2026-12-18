@@ -50,6 +50,7 @@ rides every request per run mode.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import time
 
@@ -75,6 +76,23 @@ _R_NOTE_UNKNOWN_SOURCE = "nota com source_id desconhecido descartada: {sid}"
 
 _SEARCH_RESULTS_PER_QUERY = 3  # conservative cap per prompt §9.4
 _EMIT_TOOL_CHOICE = {"type": "function", "function": {"name": "emit_notes"}}
+
+
+def _in_context(fn):
+    """Bind `fn` to a copy of the caller's ContextVars.
+
+    ThreadPoolExecutor workers start with an empty context, so the active
+    StreamScope (ContextVar) would be invisible in fan-out workers and
+    cooperative cancellation/streaming would silently stop working there.
+    Each task gets its own Context copy (a Context cannot be entered twice
+    concurrently).
+    """
+    captured = contextvars.copy_context()
+
+    def run(*args, **kwargs):
+        return captured.copy().run(fn, *args, **kwargs)
+
+    return run
 
 EMIT_NOTES_TOOL = tool_function(
     "emit_notes",
@@ -268,8 +286,10 @@ class ResearcherAgent(BaseAgent):
         if self._executor is not None and len(queries) > 1:
             result_groups = list(
                 self._executor.map(
-                    lambda query: self.search.search_web(
-                        query, _SEARCH_RESULTS_PER_QUERY
+                    _in_context(
+                        lambda query: self.search.search_web(
+                            query, _SEARCH_RESULTS_PER_QUERY
+                        )
                     ),
                     queries,
                 )
@@ -313,7 +333,11 @@ class ResearcherAgent(BaseAgent):
         if self._executor is not None and len(registered) > 1:
             pages = list(
                 self._executor.map(
-                    lambda triple: read_url(triple[1]["url"], fetcher=self._fetcher),
+                    _in_context(
+                        lambda triple: read_url(
+                            triple[1]["url"], fetcher=self._fetcher
+                        )
+                    ),
                     registered,
                 )
             )

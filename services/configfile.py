@@ -63,6 +63,7 @@ def snapshot_from_settings(settings) -> dict:
     # First saves materialize explicit group endpoints (no shared-key fallback
     # once meridian.json exists), pre-filled from the legacy shared endpoint.
     shared_env = getattr(settings, "llm_api_key_env", "") or "LLM_API_KEY"
+    tavily_env = getattr(settings, "tavily_api_key_env", "") or "TAVILY_API_KEY"
     for group in ("research", "writing"):
         endpoints.setdefault(
             group, {"base_url": settings.llm_base_url, "api_key_env": shared_env}
@@ -70,7 +71,7 @@ def snapshot_from_settings(settings) -> dict:
     return {
         "llm": {
             "base_url": settings.llm_base_url,
-            "api_key_env": "LLM_API_KEY",
+            "api_key_env": shared_env,
             "models": {
                 "research": research,
                 "writing": writing,
@@ -83,7 +84,7 @@ def snapshot_from_settings(settings) -> dict:
             "duckduckgo": {"max_results": getattr(settings, "search_max_results", 5)},
             "searxng": {"base_url": getattr(settings, "searxng_base_url", "")},
             "tavily": {
-                "api_key_env": "TAVILY_API_KEY",
+                "api_key_env": tavily_env,
                 "depth": getattr(settings, "search_depth", "basic"),
                 "max_results": getattr(settings, "search_max_results", 5),
             },
@@ -104,6 +105,7 @@ def snapshot_from_settings(settings) -> dict:
             "language": settings.output_language,
             "include_images": getattr(settings, "include_images", True),
             "store_reasoning": settings.store_reasoning,
+            "show_thinking": getattr(settings, "show_thinking", True),
             "use_tool_calling": settings.use_tool_calling,
         },
         "integrations": {
@@ -121,6 +123,16 @@ def _deep_merge(base: dict, overlay: Mapping) -> dict:
         else:
             merged[key] = value
     return merged
+
+
+def with_effective_defaults(data: Mapping | None, settings) -> dict:
+    """File data overlaid on the effective settings (for form display).
+
+    Keys absent from a partial `meridian.json` show the value actually in
+    effect (including boolean defaults), so saving the form never turns an
+    absent checkbox into an explicit `false`.
+    """
+    return _deep_merge(snapshot_from_settings(settings), data or {})
 
 
 def merged_for_save(root: Path, form_data: Mapping, settings) -> dict:

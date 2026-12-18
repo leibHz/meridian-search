@@ -163,13 +163,7 @@ class PolishAgent(BaseAgent):
         )
         messages = self.build_messages(prompt)
         key = self.request_key(messages)  # the EXACT chain key (D-09)
-        response = self.llm.chat(
-            messages,
-            tools=None,
-            tool_choice=None,
-            reasoning=self.reasoning,
-            parallel_tool_calls=self.parallel_tool_calls,
-        )
+        response = self.chat(messages, tools=None, tool_choice=None)
         content = (response.content or "").strip()
         if content:
             if self.cache is not None:

@@ -85,7 +85,7 @@ def test_api_refuses_invalid_and_unknown(tmp_path) -> None:
         "/api/v1/runs", json={"topic": ""}, headers={"X-CSRF-Token": token}
     )
     assert invalid.status_code == 400
-    assert "Informe um tema" in invalid.get_json()["error"]
+    assert "Enter a topic" in invalid.get_json()["error"]
     assert client.get("/api/v1/runs/nao-existe").status_code == 404
     assert client.get("/api/v1/runs/nao-existe/events").status_code == 404
 
@@ -97,4 +97,4 @@ def test_cancel_endpoint(tmp_path) -> None:
     run_id = create_run(client)
     response = client.post(f"/api/v1/runs/{run_id}/cancel", headers={"X-CSRF-Token": csrf_from(client)})
     assert response.status_code == 202
-    assert response.get_json()["status"] == "cancelamento solicitado"
+    assert response.get_json()["status"] == "cancellation requested"

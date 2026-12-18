@@ -97,6 +97,30 @@ class RunStore:
             ).fetchall()
         return [self._from_row(row) for row in rows]
 
+    def mark_unfinished_failed(self, reason: str) -> list[str]:
+        """Close runs left pending/running by an unclean app shutdown.
+
+        The in-memory queue does not survive a process restart, so these rows
+        can never progress. Returns the affected ids so the composition root
+        can append the matching terminal event.
+        """
+        with WRITE_LOCK, self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id FROM runs WHERE status IN ('pending', 'running')"
+            ).fetchall()
+            ids = [str(row["id"]) for row in rows]
+            if ids:
+                connection.execute(
+                    """
+                    UPDATE runs
+                    SET status = 'failed', finished_at = ?, error = ?
+                    WHERE status IN ('pending', 'running')
+                    """,
+                    (utc_now_iso(), reason),
+                )
+                connection.commit()
+        return ids
+
     def update(self, run_id: str, **fields) -> None:
         allowed = {
             "status", "finished_at", "error", "partial_reason",

@@ -39,6 +39,7 @@ from pathlib import Path
 from app.db import ensure_tables, get_counters, increment_counters
 from core.providers import LLMProvider, LLMResponse, SearchProvider
 from services.cache import CacheService, normalize_request_key
+from services.streaming import RunCancelled, current_stream
 
 # Deterministic policy strings (pt-BR per the project string convention,
 # asserted exactly by tests — never paraphrased; PT-style `_R_*` constants).
@@ -217,6 +218,22 @@ class ProviderBackoff:
             )
         return self._retry(lambda: self._inner.search_web(query, max_results))  # type: ignore[attr-defined]
 
+    def _wait(self, delay: float) -> None:
+        """Cancel-aware wait; plain injected sleep outside a run scope."""
+        scope = current_stream()
+        if scope is None or scope.is_cancelled is None:
+            self._sleep(delay)
+            return
+        remaining = float(delay)
+        while remaining > 0:
+            if scope.cancelled():
+                raise RunCancelled()
+            step = min(0.2, remaining)
+            self._sleep(step)
+            remaining -= step
+        if scope.cancelled():
+            raise RunCancelled()
+
     def _retry(self, call):
         """First call + up to 10 retries on ANY error, waiting +10 s each time.
 
@@ -227,14 +244,19 @@ class ProviderBackoff:
         """
         last: BaseException | None = None
         for attempt in range(MAX_BACKOFF_ATTEMPTS + 1):
+            scope = current_stream()
+            if scope is not None and scope.cancelled():
+                raise RunCancelled()
             try:
                 return call()
+            except RunCancelled:
+                raise
             except Exception as error:  # noqa: BLE001 — owner rule: retry anything
                 last = error
                 if attempt >= MAX_BACKOFF_ATTEMPTS:
                     break
                 delay = 10.0 * (attempt + 1)
-                self._sleep(delay)
+                self._wait(delay)
                 self.sleeps.append(delay)
         reason = _R_BACKOFF.format(attempts=MAX_BACKOFF_ATTEMPTS + 1)
         raise ProviderBackoffExhausted(
@@ -494,6 +516,9 @@ class GuardedLLM(_GuardedBase, LLMProvider):
         hit = self._cache.lookup(key, kind="llm")
         if hit is not None:  # cache hit: ZERO budget charge (D-09)
             return _llm_from_payload(hit)
+        scope = current_stream()
+        if scope is not None and scope.cancelled():
+            raise RunCancelled()
         self._acquire()
         with self.slot():
             response = self._backoff().chat(

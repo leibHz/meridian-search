@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -69,6 +70,11 @@ from services.presets import KNOWN_STYLES, UnknownStyleError
 from core.rules import require_live
 from services.search import SearchService, build_search
 from services.live import build_live_llm
+from services.streaming import (
+    RunCancelled,
+    StreamScope,
+    activate_stream,
+)
 from services.article import (
     assemble_article,
     confirm_full_manifest,
@@ -179,6 +185,12 @@ class RunContext:
     # callback that mirrors every stage transition into the events table.
     # Signature: (stage, state, message, counters).
     progress: object | None = None
+    # Streaming hooks (APP streamer mode): `stream_emit(event)` publishes
+    # ephemeral live deltas (never persisted); `record_event(kind, stage,
+    # state, payload)` persists completed-response events (kind
+    # "llm_response") alongside their `responses.jsonl` artifact.
+    stream_emit: object | None = None
+    record_event: object | None = None
     rounds_completed: int = 0
 
 
@@ -267,6 +279,8 @@ class PipelineRunner:
         # The run-scoped inner executor handed to the researcher's tool-side
         # I/O fan-out (searches/reads) — never the single chat call.
         self._round_executor = None
+        # Serializes appends to the run's `responses.jsonl` stream transcript.
+        self._responses_lock = threading.Lock()
 
     # ---------- run/execute ----------
 
@@ -330,25 +344,66 @@ class PipelineRunner:
             if workers is not None
             else nullcontext(None)
         )
+        scope = StreamScope(
+            run_id=ctx.run_id,
+            emit_live=ctx.stream_emit,  # type: ignore[arg-type]
+            is_cancelled=lambda: bool(ctx.cancelled),
+            persist=lambda payload: self._persist_llm_response(ctx, payload),
+            show_thinking=bool(getattr(ctx.settings, "show_thinking", True)),
+            store_reasoning=bool(getattr(ctx.settings, "store_reasoning", False)),
+        )
         with executor_cm as executor:
             self._round_executor = executor
             with TraceWriter(ctx.run_dir / "trace.json") as trace:
                 # The search service records its provider name into THIS run's
                 # trace metadata on every return (LLM-08; D-11 model field).
                 self.search.trace = trace
-                for stage in STAGES:
-                    if ctx.cancelled:
-                        break
-                    self._emit_progress(ctx, stage, "running")
-                    if not self._dispatch(ctx, stage, trace):
-                        self._emit_progress(
-                            ctx, stage, "failed",
-                            ctx.stopped_reason
-                            or "etapa encerrada antes do fim — veja o trace",
-                        )
-                        break
-                    self._emit_progress(ctx, stage, "done")
+                with activate_stream(scope):
+                    for stage in STAGES:
+                        if ctx.cancelled:
+                            break
+                        self._emit_progress(ctx, stage, "running")
+                        try:
+                            ok = self._dispatch(ctx, stage, trace)
+                        except RunCancelled:
+                            ctx.cancelled = True
+                            break
+                        if not ok:
+                            self._emit_progress(
+                                ctx, stage, "failed",
+                                ctx.stopped_reason
+                                or "stage ended early — see the trace",
+                            )
+                            break
+                        self._emit_progress(ctx, stage, "done")
         return ctx
+
+    def _persist_llm_response(self, ctx: RunContext, payload: dict) -> None:
+        """Persist one completed LLM response (responses.jsonl + event).
+
+        Response text and tool calls are always saved; reasoning is present
+        only when `store_reasoning` was enabled (the scope already stripped
+        it otherwise). Live thinking deltas are never persisted here.
+        """
+        line = json.dumps(payload, ensure_ascii=False, default=str)
+        try:
+            with self._responses_lock:
+                path = Path(ctx.run_dir) / "responses.jsonl"
+                with path.open("a", encoding="utf-8") as handle:
+                    handle.write(line + "\n")
+        except OSError:
+            pass
+        if ctx.record_event is not None:
+            try:
+                ctx.record_event(  # type: ignore[operator]
+                    "llm_response",
+                    str(payload.get("stage", "")),
+                    "done",
+                    payload,
+                )
+            except Exception:
+                # Event persistence must never break a research run (D-10).
+                pass
 
     def _emit_progress(
         self,

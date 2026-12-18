@@ -17,6 +17,7 @@ import urllib.request
 import zipfile
 from datetime import date
 from pathlib import Path
+from queue import Empty
 
 from flask import (
     Blueprint,
@@ -47,7 +48,7 @@ from services.configfile import (
     load_raw,
     merged_for_save,
     save_raw,
-    snapshot_from_settings,
+    with_effective_defaults,
 )
 from services.report import render_report_from_run
 from app.views.settings_form import flatten, parse_form
@@ -60,13 +61,13 @@ logger = logging.getLogger(__name__)
 # pipeline stages (APP-02). Rounds absorb the reviewer stage; writing absorbs
 # polish — the user sees the workflow, not the internal stage tags.
 UI_STEPS = (
-    ("Escopo", ("scope",)),
-    ("Entrevistas", ("interview",)),
-    ("Plano", ("plan",)),
-    ("Rodadas", ("round", "review")),
-    ("Redação", ("write", "polish")),
-    ("Verificação", ("verify",)),
-    ("Exportação", ("export",)),
+    ("Scope", ("scope",)),
+    ("Interviews", ("interview",)),
+    ("Plan", ("plan",)),
+    ("Rounds", ("round", "review")),
+    ("Writing", ("write", "polish")),
+    ("Verification", ("verify",)),
+    ("Export", ("export",)),
 )
 
 
@@ -121,11 +122,13 @@ def _step_view(events) -> list[dict]:
         state = "pending"
         cause = ""
         for event in events:
+            if getattr(event, "kind", "progress") != "progress":
+                continue
             if event.stage not in stage_tags:
                 continue
             if event.state == "failed":
                 state = "failed"
-                cause = event.message or "etapa falhou — veja o registro"
+                cause = event.message or "step failed — see the log"
             elif event.state == "running" and state not in ("failed", "done"):
                 state = "running"
             elif event.state == "done" and state != "failed":
@@ -187,19 +190,30 @@ def create_run():
 def run_page(run_id: str):
     run = _run_store().get(run_id)
     if run is None:
-        raise NotFound("execução não encontrada")
+        raise NotFound("run not found")
     events = _event_store().list(run_id)
     steps = _step_view(events)
     counters = next(
-        (event.counters for event in reversed(events) if event.counters),
+        (
+            event.counters
+            for event in reversed(events)
+            if event.counters and getattr(event, "kind", "progress") == "progress"
+        ),
         {},
     )
+    transcript = [
+        event.payload or {}
+        for event in events
+        if getattr(event, "kind", "progress") == "llm_response"
+    ]
     return render_template(
         "run.html",
         run=run,
         steps=steps,
         counters=counters,
         events=events,
+        transcript=transcript,
+        show_thinking=bool(getattr(_settings(), "show_thinking", True)),
     )
 
 
@@ -207,9 +221,9 @@ def run_page(run_id: str):
 def cancel_run(run_id: str):
     run = _run_store().get(run_id)
     if run is None:
-        raise NotFound("execução não encontrada")
+        raise NotFound("run not found")
     _job_runner().cancel(run_id)
-    flash("Cancelamento solicitado. A execução para na próxima fronteira de etapa.", "info")
+    flash("Cancellation requested. The run stops as soon as possible.", "info")
     return redirect(url_for("web.run_page", run_id=run_id))
 
 
@@ -217,26 +231,89 @@ def cancel_run(run_id: str):
 def run_events(run_id: str):
     run = _run_store().get(run_id)
     if run is None:
-        raise NotFound("execução não encontrada")
+        raise NotFound("run not found")
     store = _event_store()
     run_store = _run_store()
+    hub = current_app.config.get("STREAM_HUB")
+    try:
+        after = int(request.args.get("after", 0) or 0)
+    except (TypeError, ValueError):
+        after = -1
+    if after < 0:
+        return Response(
+            "invalid after parameter", status=400, mimetype="text/plain"
+        )
 
     @stream_with_context
     def stream():
-        last = int(request.args.get("after", 0) or 0)
-        while True:
-            batch = store.list(run_id, after=last)
-            for event in batch:
-                last = event.seq
-                payload = json.dumps(event.to_dict(), ensure_ascii=False)
-                yield f"id: {event.seq}\nevent: progress\ndata: {payload}\n\n"
-            current = run_store.get(run_id)
-            if current is not None and current.status in TERMINAL_STATUSES:
-                yield "event: done\ndata: {}\n\n"
-                return
-            if not batch:
-                yield ": ping\n\n"
-            time.sleep(0.4)
+        last = after
+        live_queue = hub.subscribe(run_id) if hub is not None else None
+
+        def progress_frames(after: int):
+            next_seq = after
+            frames = []
+            for item in store.list(run_id, after=after):
+                next_seq = item.seq
+                data = json.dumps(item.to_dict(), ensure_ascii=False)
+                frames.append(
+                    f"id: {item.seq}\nevent: progress\ndata: {data}\n\n"
+                )
+            return next_seq, frames
+
+        def drain_live():
+            frames = []
+            if live_queue is None:
+                return frames
+            while True:
+                try:
+                    live_event = live_queue.get_nowait()
+                except Empty:
+                    break
+                data = json.dumps(live_event, ensure_ascii=False)
+                frames.append(f"event: live\ndata: {data}\n\n")
+            return frames
+
+        try:
+            while True:
+                last, frames = progress_frames(last)
+                for frame in frames:
+                    yield frame
+                live_frames = drain_live()
+                for frame in live_frames:
+                    yield frame
+                current = run_store.get(run_id)
+                if current is None:
+                    # The run was deleted while this stream was open: end the
+                    # stream instead of pinging forever for a missing row.
+                    for frame in drain_live():
+                        yield frame
+                    yield "event: done\ndata: {}\n\n"
+                    return
+                if current.status in TERMINAL_STATUSES:
+                    # Flush anything persisted between the status update and here.
+                    _last, tail_frames = progress_frames(last)
+                    for frame in tail_frames:
+                        yield frame
+                    last = _last
+                    for frame in drain_live():
+                        yield frame
+                    yield "event: done\ndata: {}\n\n"
+                    return
+                if not frames and not live_frames:
+                    if live_queue is not None:
+                        try:
+                            live_event = live_queue.get(timeout=0.25)
+                        except Empty:
+                            yield ": ping\n\n"
+                        else:
+                            data = json.dumps(live_event, ensure_ascii=False)
+                            yield f"event: live\ndata: {data}\n\n"
+                    else:
+                        yield ": ping\n\n"
+                        time.sleep(0.4)
+        finally:
+            if live_queue is not None and hub is not None:
+                hub.unsubscribe(run_id, live_queue)
 
     return Response(
         stream(),
@@ -252,7 +329,7 @@ def run_events(run_id: str):
 def report_page(run_id: str):
     run = _run_store().get(run_id)
     if run is None:
-        raise NotFound("execução não encontrada")
+        raise NotFound("run not found")
     run_dir = confined_run_dir(_data_root(), run_id)
     report_path = run_dir / "report.html"
     if not report_path.is_file():
@@ -277,15 +354,15 @@ def report_page(run_id: str):
 def download(run_id: str, name: str):
     run = _run_store().get(run_id)
     if run is None:
-        raise NotFound("execução não encontrada")
+        raise NotFound("run not found")
     run_dir = confined_run_dir(_data_root(), run_id)
     try:
         safe_download_name(name)
     except ValueError as error:
-        raise NotFound("artefato não encontrado") from error
+        raise NotFound("artifact not found") from error
     target = run_dir / name
     if not target.is_file():
-        raise NotFound("artefato não encontrado")
+        raise NotFound("artifact not found")
     return send_from_directory(run_dir, name, as_attachment=True)
 
 
@@ -293,11 +370,11 @@ def _artifact_response(run_id: str, name: str):
     """Serve one allow-listed sibling artifact (the report menu's targets)."""
     run = _run_store().get(run_id)
     if run is None:
-        raise NotFound("execução não encontrada")
+        raise NotFound("run not found")
     run_dir = confined_run_dir(_data_root(), run_id)
     safe_download_name(name)
     if not (run_dir / name).is_file():
-        raise NotFound("artefato não encontrado")
+        raise NotFound("artifact not found")
     return send_from_directory(run_dir, name, as_attachment=True)
 
 
@@ -325,7 +402,7 @@ def report_html_download(run_id: str):
 def download_package(run_id: str):
     run = _run_store().get(run_id)
     if run is None:
-        raise NotFound("execução não encontrada")
+        raise NotFound("run not found")
     run_dir = confined_run_dir(_data_root(), run_id)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -368,13 +445,18 @@ def _duration_ms(run_dir: Path) -> int:
 def delete_run(run_id: str):
     run = _run_store().get(run_id)
     if run is None:
-        raise NotFound("execução não encontrada")
+        raise NotFound("run not found")
+    if run.status in ("pending", "running"):
+        _job_runner().cancel(run_id)
     run_dir = confined_run_dir(_data_root(), run_id)
     _run_store().delete(run_id)
     _event_store().delete(run_id)
+    hub = current_app.config.get("STREAM_HUB")
+    if hub is not None:
+        hub.clear(run_id)
     if run_dir.is_dir():
         shutil.rmtree(run_dir, ignore_errors=True)
-    flash("Execução excluída.", "info")
+    flash("Run deleted.", "info")
     return redirect(url_for("web.history"))
 
 
@@ -426,20 +508,20 @@ def authenticate_local():
     settings = _settings()
     target = url_for("web.settings_page", token=request.args.get("token"))
     if not getattr(settings, "app_token", ""):
-        flash("APP_TOKEN não está configurado — nenhuma autenticação é necessária.", "info")
+        flash("APP_TOKEN is not configured — no authentication is required.", "info")
         return redirect(target)
     if (request.remote_addr or "") not in ("127.0.0.1", "::1"):
         return (
             render_template(
                 "error.html",
-                message="A autenticação local só é permitida a partir de 127.0.0.1.",
+                message="Local authentication is only allowed from 127.0.0.1.",
                 status=403,
             ),
             403,
         )
     remember_app_token(settings)
-    logger.info("navegador autenticado localmente (%s)", request.remote_addr)
-    flash("Navegador autenticado para esta sessão.", "info")
+    logger.info("browser authenticated locally (%s)", request.remote_addr)
+    flash("Browser authenticated for this session.", "info")
     return redirect(target)
 
 
@@ -448,16 +530,15 @@ def settings_page():
     settings = _settings()
     remaining, used = _daily_remaining()
     data, error = load_raw(_config_root())
-    if not data and not error:
-        data = snapshot_from_settings(settings)
+    display = with_effective_defaults(data, settings)
     return render_template(
         "settings.html",
         settings=settings,
         remaining=remaining,
         used=used,
-        values=flatten(data),
+        values=flatten(display),
         config_error=error or current_app.config.get("CONFIG_ERROR"),
-        secret_status=_secret_status(data),
+        secret_status=_secret_status(display),
     )
 
 
@@ -471,8 +552,9 @@ def settings_save():
         problems = getattr(error, "problems", None) or [str(error)]
         for problem in problems:
             flash(problem, "error")
-        logger.warning("meridian.json rejeitado: %s", "; ".join(problems))
+        logger.warning("meridian.json rejected: %s", "; ".join(problems))
         data, _error = load_raw(_config_root())
+        display = with_effective_defaults(data, _settings())
         remaining, used = _daily_remaining()
         return (
             render_template(
@@ -480,15 +562,15 @@ def settings_save():
                 settings=_settings(),
                 remaining=remaining,
                 used=used,
-                values=flatten(data or snapshot_from_settings(_settings())),
-                config_error="Não foi possível salvar: revise os campos destacados.",
-                secret_status=_secret_status(data),
+                values=flatten(display),
+                config_error="Could not save: review the highlighted fields.",
+                secret_status=_secret_status(display),
             ),
             400,
         )
     _reload_settings()
-    logger.info("meridian.json salvo em %s", config_path(_config_root()))
-    flash("Configurações salvas em meridian.json.", "info")
+    logger.info("meridian.json saved at %s", config_path(_config_root()))
+    flash("Settings saved to meridian.json.", "info")
     return redirect(url_for("web.settings_page", token=request.args.get("token")))
 
 
@@ -503,12 +585,12 @@ def settings_test_webhook():
     """Deliver one test payload to the configured webhook (no save)."""
     url = _webhook_url_from_form()
     if not url:
-        flash("Informe a URL do webhook antes de testar.", "error")
+        flash("Provide the webhook URL before testing.", "error")
         return redirect(url_for("web.settings_page", token=request.args.get("token")))
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.netloc:
         flash(
-            "A URL do webhook precisa começar com http:// ou https:// e ter um host.",
+            "The webhook URL must start with http:// or https:// and include a host.",
             "error",
         )
         return redirect(url_for("web.settings_page", token=request.args.get("token")))
@@ -518,7 +600,7 @@ def settings_test_webhook():
             "event": "webhook.test",
             "run_id": None,
             "status": "test",
-            "topic": "Teste de entrega do Meridian Search",
+            "topic": "Meridian Search delivery test",
             "sent_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         },
         ensure_ascii=False,
@@ -534,11 +616,11 @@ def settings_test_webhook():
             status = response.status
             response.read()
     except Exception as error:  # noqa: BLE001 — every failure is shown to the owner
-        logger.warning("webhook de teste falhou em %s: %s", url, error)
-        flash(f"Falha ao entregar o webhook: {error}", "error")
+        logger.warning("test webhook failed at %s: %s", url, error)
+        flash(f"Failed to deliver the webhook: {error}", "error")
     else:
-        logger.info("webhook de teste entregue em %s (HTTP %s)", url, status)
-        flash(f"Webhook respondeu HTTP {status}. Veja o payload em logs/webhook/.", "info")
+        logger.info("test webhook delivered at %s (HTTP %s)", url, status)
+        flash(f"Webhook responded HTTP {status}. See the payload in logs/webhook/.", "info")
     return redirect(url_for("web.settings_page", token=request.args.get("token")))
 
 
@@ -554,5 +636,5 @@ def settings_raw():
 def settings_reset():
     config_path(_config_root()).unlink(missing_ok=True)
     _reload_settings()
-    flash("meridian.json removido; configuração voltou aos padrões.", "info")
+    flash("meridian.json removed; configuration restored to defaults.", "info")
     return redirect(url_for("web.settings_page", token=request.args.get("token")))

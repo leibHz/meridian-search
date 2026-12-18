@@ -99,7 +99,7 @@ class ScheduleStore:
     def update(self, schedule_id: str, **fields) -> None:
         allowed = {"enabled", "last_run_at", "topic", "style", "mode"}
         if not fields or set(fields) - allowed:
-            raise ValueError("campos de agendamento inválidos")
+            raise ValueError("invalid schedule fields")
         assignments = ", ".join(f"{name} = ?" for name in fields)
         values = list(fields.values())
         values.append(schedule_id)
@@ -150,32 +150,32 @@ def validate_schedule(
     language: str = "pt-BR",
     include_images: bool = True,
 ) -> None:
-    """Fail-closed validation with direct pt-BR messages (DSGN-07)."""
+    """Fail-closed validation with direct messages (DSGN-07)."""
     if not (topic or "").strip():
-        raise ValueError("Informe um tema para o agendamento.")
+        raise ValueError("Enter a topic for the schedule.")
     if len(topic.strip()) > 500:
-        raise ValueError("O tema precisa ter no máximo 500 caracteres.")
+        raise ValueError("The topic must be at most 500 characters.")
     if style not in KNOWN_STYLES:
-        raise ValueError("Estilo de relatório desconhecido.")
+        raise ValueError("Unknown report style.")
     if mode not in ("parallel", "eco"):
-        raise ValueError("Modo de execução desconhecido.")
+        raise ValueError("Unknown execution mode.")
     if profile not in PROFILES:
-        raise ValueError("Perfil de execução desconhecido.")
+        raise ValueError("Unknown run profile.")
     if len(language) > 32:
-        raise ValueError("Idioma inválido.")
+        raise ValueError("Invalid language.")
     if cadence not in CADENCES:
-        raise ValueError("Cadência desconhecida.")
+        raise ValueError("Unknown cadence.")
     if cadence == "interval":
         if not interval_minutes or int(interval_minutes) < 1:
-            raise ValueError("Informe um intervalo em minutos maior que zero.")
+            raise ValueError("Enter an interval in minutes greater than zero.")
     else:
         if not at_time or len(at_time.split(":")) != 2:
-            raise ValueError("Informe o horário no formato HH:MM.")
+            raise ValueError("Enter the time in HH:MM format.")
         hour, minute = at_time.split(":", 1)
         if not (hour.isdigit() and minute.isdigit() and 0 <= int(hour) < 24 and 0 <= int(minute) < 60):
-            raise ValueError("Informe o horário no formato HH:MM.")
+            raise ValueError("Enter the time in HH:MM format.")
     if cadence == "weekly" and weekday not in WEEKDAYS:
-        raise ValueError("Escolha um dia da semana válido.")
+        raise ValueError("Choose a valid weekday.")
 
 
 class ScheduleService:

@@ -1,34 +1,34 @@
 {% extends "base.html" %}
-{% block title %}Execução · Meridian Search{% endblock %}
+{% block title %}Run · Meridian Search{% endblock %}
 {% block content %}
 <div class="run-head">
   <div>
     <h1>{{ run.topic }}</h1>
-    <p>{{ run.id }} · {{ run.style }} · {{ run.mode }} · perfil {{ run.profile }}</p>
+    <p>{{ run.id }} · {{ run.style }} · {{ run.mode }} · profile {{ run.profile }}</p>
   </div>
   {% if run.status in ("pending", "running") %}
-  <form method="post" action="{{ url_for('web.cancel_run', run_id=run.id) }}">
+  <form id="cancel-form" method="post" action="{{ url_for('web.cancel_run', run_id=run.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <button class="btn btn-danger" type="submit">Cancelar</button>
+    <button class="btn btn-danger" type="submit">Cancel</button>
   </form>
   {% endif %}
 </div>
 
 <div class="run-grid">
   <section class="panel glass" aria-labelledby="etapas">
-    <h2 id="etapas">Etapas</h2>
-    <p class="hint" id="run-status" aria-live="polite">Estado: {{ run.status|status_label }}</p>
+    <h2 id="etapas">Steps</h2>
+    <p class="hint" id="run-status" aria-live="polite">Status: {{ run.status|status_label }}</p>
     <ol class="steps">
       {% for step in steps %}
       <li class="step step--{{ step.state }}" data-step="{{ step.name }}">
         <span class="step-marker" aria-hidden="true"></span>
         <span class="step-name">{{ step.name }}</span>
         <span class="step-state">
-          {%- if step.state == "running" %}Em andamento
-          {%- elif step.state == "done" %}Concluída
-          {%- elif step.state == "failed" %}Falhou
-          {%- elif step.state == "cancelled" %}Cancelada
-          {%- else %}Pendente{% endif -%}
+          {%- if step.state == "running" %}Running
+          {%- elif step.state == "done" %}Completed
+          {%- elif step.state == "failed" %}Failed
+          {%- elif step.state == "cancelled" %}Cancelled
+          {%- else %}Pending{% endif -%}
         </span>
         {% if step.cause %}<p class="step-cause">{{ step.cause }}</p>{% endif %}
       </li>
@@ -37,24 +37,60 @@
   </section>
 
   <section class="panel" aria-labelledby="contadores">
-    <h2 id="contadores">Progresso</h2>
+    <h2 id="contadores">Progress</h2>
     <div class="counters">
-      <div class="counter"><span class="counter-value" id="c-rounds">{{ counters.get("rounds", 0) }}</span><span class="counter-label">Rodadas</span></div>
-      <div class="counter"><span class="counter-value" id="c-queries">{{ counters.get("queries", 0) }}</span><span class="counter-label">Consultas</span></div>
-      <div class="counter"><span class="counter-value" id="c-urls">{{ counters.get("urls", 0) }}</span><span class="counter-label">URLs analisadas</span></div>
-      <div class="counter"><span class="counter-value" id="c-calls">{{ counters.get("calls", 0) }}</span><span class="counter-label">Chamadas</span></div>
+      <div class="counter"><span class="counter-value" id="c-rounds">{{ counters.get("rounds", 0) }}</span><span class="counter-label">Rounds</span></div>
+      <div class="counter"><span class="counter-value" id="c-queries">{{ counters.get("queries", 0) }}</span><span class="counter-label">Queries</span></div>
+      <div class="counter"><span class="counter-value" id="c-urls">{{ counters.get("urls", 0) }}</span><span class="counter-label">URLs analyzed</span></div>
+      <div class="counter"><span class="counter-value" id="c-calls">{{ counters.get("calls", 0) }}</span><span class="counter-label">Calls</span></div>
     </div>
-    <h3 class="section-gap">Registro de eventos</h3>
-    <div class="event-log" id="event-log" role="log" aria-label="Registro de eventos da execução">
-      {%- for event in events %}
+    <h3 class="section-gap">Event log</h3>
+    <div class="event-log" id="event-log" role="log" aria-label="Run event log">
+      {%- for event in events if event.kind == "progress" %}
       <span class="event-line"><strong>{{ event.seq }}</strong> {{ event.stage|stage_label }} {{ event.state|state_label }}{% if event.message %} — {{ event.message }}{% endif %}</span>
       {%- endfor %}
     </div>
     {% if run.status == "completed" %}
-    <p class="hint"><a href="{{ url_for('web.report_page', run_id=run.id) }}">Abrir o relatório</a></p>
+    <p class="hint"><a href="{{ url_for('web.report_page', run_id=run.id) }}">Open report</a></p>
     {% endif %}
   </section>
 </div>
+
+<section class="panel glass transcript-panel" aria-labelledby="transcript-title">
+  <h2 id="transcript-title">Live transcript</h2>
+  <p class="hint">Responses and function calls are saved with the run. Thinking appears live while “Show thinking” is enabled in Settings; it is saved only when “Persist reasoning” is also on.</p>
+  <div id="transcript" class="transcript" data-show-thinking="{{ 'true' if show_thinking else 'false' }}" aria-live="polite">
+    {%- for entry in transcript %}
+    <article class="call" data-call-id="{{ entry.get('call_id', loop.index) }}">
+      <header class="call-head">
+        <span class="call-stage">{{ entry.get('stage', '')|stage_label }}</span>
+        <span class="call-meta">call {{ entry.get('call_id', loop.index) }}{% if entry.get('model') %} · {{ entry.get('model') }}{% endif %}</span>
+      </header>
+      {% if entry.get('reasoning') %}
+      <details class="call-thinking" open>
+        <summary>Thinking (saved)</summary>
+        <pre class="call-thinking-text">{{ entry.get('reasoning') }}</pre>
+      </details>
+      {% endif %}
+      {% if entry.get('content') %}
+      <div class="call-response">{{ entry.get('content') }}</div>
+      {% endif %}
+      {% if entry.get('tool_calls') %}
+      <div class="call-tools">
+        {% for tool in entry.get('tool_calls') %}
+        <details class="tool-call" open>
+          <summary>Function call: <strong>{{ tool.get('name', '') }}</strong>{% if tool.get('id') %} <code class="tool-id">{{ tool.get('id') }}</code>{% endif %}</summary>
+          <pre class="tool-args">{{ tool.get('arguments', '') }}</pre>
+        </details>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </article>
+    {%- else %}
+    <p class="hint transcript-empty" id="transcript-empty">Live responses, function calls and (if enabled) thinking will appear here while the run executes.</p>
+    {%- endfor %}
+  </div>
+</section>
 
 <script>
 (function () {
@@ -62,23 +98,222 @@
   var lastSeq = {{ events[-1].seq if events else 0 }};
   var terminal = {{ 'true' if run.status in ("completed", "failed", "cancelled") else 'false' }};
   var polling = false;
+  var pollTimer = null;
+  var source = null;
 
-  var STAGES = { scope: "Escopo", interview: "Entrevistas", plan: "Plano", round: "Rodadas",
-    review: "Revisão", write: "Redação", polish: "Polimento", verify: "Verificação",
-    export: "Exportação", run: "Execução" };
+  var transcriptEl = document.getElementById("transcript");
+  var SHOW_THINKING = transcriptEl.getAttribute("data-show-thinking") === "true";
+  var calls = {};
+
+  var STAGES = { scope: "Scope", interview: "Interviews", plan: "Plan", round: "Rounds",
+    review: "Review", write: "Writing", polish: "Polish", verify: "Verification",
+    export: "Export", run: "Run" };
   function stageLabel(stage) { return STAGES[stage] || stage; }
   function stateLabel(state) {
-    if (state === "running") { return "em andamento"; }
-    if (state === "done" || state === "completed") { return "concluída"; }
-    if (state === "failed") { return "falhou"; }
-    if (state === "cancelled") { return "cancelada"; }
-    if (state === "pending") { return "na fila"; }
+    if (state === "running") { return "running"; }
+    if (state === "done" || state === "completed") { return "completed"; }
+    if (state === "failed") { return "failed"; }
+    if (state === "cancelled") { return "cancelled"; }
+    if (state === "pending") { return "queued"; }
     return state;
+  }
+
+  function hideCancel() {
+    var form = document.getElementById("cancel-form");
+    if (form) { form.style.display = "none"; }
+  }
+
+  function ensureCall(callId, stage) {
+    var id = String(callId || 1);
+    if (calls[id]) { return calls[id]; }
+    var empty = document.getElementById("transcript-empty");
+    if (empty) { empty.remove(); }
+    var article = document.createElement("article");
+    article.className = "call";
+    article.setAttribute("data-call-id", id);
+    var head = document.createElement("header");
+    head.className = "call-head";
+    var stageEl = document.createElement("span");
+    stageEl.className = "call-stage";
+    stageEl.textContent = stageLabel(stage || "");
+    var meta = document.createElement("span");
+    meta.className = "call-meta";
+    meta.textContent = "call " + id;
+    head.appendChild(stageEl);
+    head.appendChild(document.createTextNode(" "));
+    head.appendChild(meta);
+    article.appendChild(head);
+
+    var entry = {
+      article: article, stageEl: stageEl, meta: meta,
+      thinkingBox: null, thinkingText: null, response: null,
+      toolsBox: null, tools: {}, toolOrder: [], finalized: false
+    };
+    var details = document.createElement("details");
+    details.className = "call-thinking";
+    details.open = true;
+    details.style.display = "none";
+    var summary = document.createElement("summary");
+    summary.textContent = "Thinking";
+    var pre = document.createElement("pre");
+    pre.className = "call-thinking-text";
+    details.appendChild(summary);
+    details.appendChild(pre);
+    article.appendChild(details);
+    entry.thinkingBox = details;
+    entry.thinkingText = pre;
+    var response = document.createElement("div");
+    response.className = "call-response";
+    response.style.display = "none";
+    article.appendChild(response);
+    entry.response = response;
+    var toolsBox = document.createElement("div");
+    toolsBox.className = "call-tools";
+    toolsBox.style.display = "none";
+    article.appendChild(toolsBox);
+    entry.toolsBox = toolsBox;
+    transcriptEl.appendChild(article);
+    calls[id] = entry;
+    return entry;
+  }
+
+  function appendThinking(entry, text) {
+    if (!SHOW_THINKING || !entry.thinkingBox || !text) { return; }
+    entry.thinkingBox.style.display = "";
+    entry.thinkingText.textContent += text;
+    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+  }
+
+  function appendResponse(entry, text) {
+    if (!text) { return; }
+    entry.response.style.display = "";
+    entry.response.textContent += text;
+    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+  }
+
+  function ensureTool(entry, index, id, name) {
+    var key = String(index || 0);
+    var tool = entry.tools[key];
+    if (!tool) {
+      var details = document.createElement("details");
+      details.className = "tool-call";
+      details.open = true;
+      var summary = document.createElement("summary");
+      summary.appendChild(document.createTextNode("Function call: "));
+      var strong = document.createElement("strong");
+      strong.className = "tool-name";
+      summary.appendChild(strong);
+      var code = document.createElement("code");
+      code.className = "tool-id";
+      summary.appendChild(document.createTextNode(" "));
+      summary.appendChild(code);
+      var pre = document.createElement("pre");
+      pre.className = "tool-args";
+      details.appendChild(summary);
+      details.appendChild(pre);
+      entry.toolsBox.style.display = "";
+      entry.toolsBox.appendChild(details);
+      tool = {
+        box: details, nameEl: strong, idEl: code, argsEl: pre,
+        liveName: "", liveArgs: "", idValue: ""
+      };
+      entry.tools[key] = tool;
+      entry.toolOrder.push(key);
+    }
+    if (id) { tool.idValue = id; tool.idEl.textContent = id; }
+    if (name) {
+      tool.liveName += name;
+      tool.nameEl.textContent = tool.liveName;
+    }
+    return tool;
+  }
+
+  function setToolsFromPayload(entry, toolCalls) {
+    entry.toolsBox.innerHTML = "";
+    entry.tools = {};
+    entry.toolOrder = [];
+    entry.toolsBox.style.display = (toolCalls && toolCalls.length) ? "" : "none";
+    (toolCalls || []).forEach(function (call, idx) {
+      var index = (call.index !== undefined) ? call.index : idx;
+      var tool = ensureTool(entry, index, call.id || "", "");
+      tool.liveName = call.name || "";
+      tool.nameEl.textContent = tool.liveName;
+      tool.liveArgs = call.arguments || "";
+      tool.argsEl.textContent = tool.liveArgs;
+    });
+  }
+
+  function resetEntry(entry) {
+    if (entry.thinkingBox) {
+      entry.thinkingText.textContent = "";
+      entry.thinkingBox.style.display = "none";
+    }
+    entry.response.textContent = "";
+    entry.response.style.display = "none";
+    entry.tools = {};
+    entry.toolOrder = [];
+    if (entry.toolsBox) {
+      entry.toolsBox.innerHTML = "";
+      entry.toolsBox.style.display = "none";
+    }
+  }
+
+  function applyLive(event) {
+    var entry = ensureCall(event.call_id, event.stage);
+    // The persisted response already replaced this call's content; late live
+    // deltas would duplicate text if appended after it.
+    if (entry.finalized) { return; }
+    if (event.type === "start") {
+      // A retry re-opens the same call; discard the failed attempt's deltas.
+      if (entry.response.textContent || (entry.thinkingText && entry.thinkingText.textContent) ||
+          entry.toolOrder.length) {
+        resetEntry(entry);
+      }
+      if (event.stage) { entry.stageEl.textContent = stageLabel(event.stage); }
+      if (event.model) {
+        entry.meta.textContent = "call " + event.call_id + " · " + event.model;
+      }
+    } else if (event.type === "thinking") {
+      appendThinking(entry, event.delta || "");
+    } else if (event.type === "text") {
+      appendResponse(entry, event.delta || "");
+    } else if (event.type === "tool_call") {
+      var tool = ensureTool(entry, event.index, event.id || "", event.name_delta || "");
+      if (event.arguments_delta) {
+        tool.liveArgs += event.arguments_delta;
+        tool.argsEl.textContent = tool.liveArgs;
+      }
+      transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    }
+  }
+
+  function applyPersistedResponse(payload) {
+    var entry = ensureCall(payload.call_id, payload.stage);
+    entry.stageEl.textContent = stageLabel(payload.stage || "");
+    if (payload.model) {
+      entry.meta.textContent = "call " + payload.call_id + " · " + payload.model;
+    }
+    if (payload.reasoning && entry.thinkingBox) {
+      // Saved reasoning is part of the run history: show it whenever the
+      // payload carries it, independently of the live "Show thinking" flag.
+      entry.thinkingBox.style.display = "";
+      entry.thinkingText.textContent = payload.reasoning;
+    }
+    entry.response.textContent = payload.content || "";
+    entry.response.style.display = payload.content ? "" : "none";
+    setToolsFromPayload(entry, payload.tool_calls || []);
+    entry.finalized = true;
+    transcriptEl.scrollTop = transcriptEl.scrollHeight;
   }
 
   function applyEvent(event) {
     if (event.seq <= lastSeq) { return; }
     lastSeq = event.seq;
+    if (event.kind === "llm_response") {
+      applyPersistedResponse(event.payload || {});
+      return;
+    }
+    if (event.kind && event.kind !== "progress") { return; }
     var counters = event.counters || {};
     if (counters.rounds !== undefined) { document.getElementById("c-rounds").textContent = counters.rounds; }
     if (counters.queries !== undefined) { document.getElementById("c-queries").textContent = counters.queries; }
@@ -95,47 +330,92 @@
 
     document.querySelectorAll(".steps li").forEach(function (item) {
       var name = item.getAttribute("data-step");
-      var stages = { "Escopo": ["scope"], "Entrevistas": ["interview"], "Plano": ["plan"],
-        "Rodadas": ["round", "review"], "Redação": ["write", "polish"],
-        "Verificação": ["verify"], "Exportação": ["export"] };
+      var stages = { "Scope": ["scope"], "Interviews": ["interview"], "Plan": ["plan"],
+        "Rounds": ["round", "review"], "Writing": ["write", "polish"],
+        "Verification": ["verify"], "Export": ["export"] };
       if (stages[name] && stages[name].indexOf(event.stage) !== -1) {
         item.className = "step step--" + event.state;
         item.querySelector(".step-state").textContent = stateLabel(event.state);
       }
     });
-    var status = document.getElementById("run-status");
-    if (status) { status.textContent = "Estado: " + stateLabel(event.state); }
+    if (event.stage === "run") {
+      var status = document.getElementById("run-status");
+      if (status) { status.textContent = "Status: " + stateLabel(event.state); }
+    }
     if (event.stage === "run" && (event.state === "completed" || event.state === "failed" || event.state === "cancelled")) {
       terminal = true;
+      hideCancel();
+      stopPolling();
     }
   }
 
-  function poll() {
-    if (terminal) { return; }
+  function stopPolling() {
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    polling = false;
+  }
+
+  function closeSource() {
+    if (source) {
+      try { source.close(); } catch (e) { /* already closed */ }
+      source = null;
+    }
+  }
+
+  function startPolling() {
+    if (terminal || polling) { return; }
+    polling = true;
+    pollTimer = setInterval(poll, 2000);
+    poll();
+  }
+
+  function poll(force) {
+    if (terminal && !force) { stopPolling(); return; }
     fetch("/api/v1/runs/" + runId + "/events?after=" + lastSeq, { headers: { "Accept": "application/json" } })
-      .then(function (response) { return response.json(); })
-      .then(function (payload) {
-        (payload.events || []).forEach(applyEvent);
+      .then(function (response) {
+        if (!response.ok) {
+          // A deleted run (404) or a refused request will not recover.
+          stopPolling();
+          return null;
+        }
+        return response.json();
       })
-      .catch(function () { /* retry on the next tick */ });
+      .then(function (payload) {
+        if (!payload) { return; }
+        (payload.events || []).forEach(applyEvent);
+        var status = payload.run && payload.run.status;
+        if (terminal || status === "completed" || status === "failed" || status === "cancelled") {
+          terminal = true;
+          hideCancel();
+          stopPolling();
+        }
+      })
+      .catch(function () { /* transient network error: retry on the next tick */ });
   }
 
   if (window.EventSource && !terminal) {
-    var source = new EventSource("/runs/" + runId + "/events?after=" + lastSeq);
+    source = new EventSource("/runs/" + runId + "/events?after=" + lastSeq);
     source.addEventListener("progress", function (message) {
       applyEvent(JSON.parse(message.data));
     });
+    source.addEventListener("live", function (message) {
+      applyLive(JSON.parse(message.data));
+    });
     source.addEventListener("done", function () {
-      source.close();
+      closeSource();
+      hideCancel();
       terminal = true;
-      if (!polling) { polling = true; poll(); }
+      stopPolling();
+      poll(true);
     });
     source.onerror = function () {
-      source.close();
-      if (!polling) { polling = true; setInterval(poll, 2000); poll(); }
+      closeSource();
+      if (!terminal) { startPolling(); }
     };
   } else if (!terminal) {
-    if (!polling) { polling = true; setInterval(poll, 2000); poll(); }
+    startPolling();
   }
 })();
 </script>

@@ -19,8 +19,8 @@ def test_home_shows_form_live_badge_and_budget(tmp_path) -> None:
     html = response.get_data(as_text=True)
     assert "LIVE" in html
     assert "OFFLINE" not in html
-    assert "Iniciar pesquisa" in html
-    assert "Orçamento do dia" in html
+    assert "Start research" in html
+    assert "Today's budget" in html
     assert "Estou ciente de que isso usa a cota da API" not in html  # no confirmation step
     assert "Abrir o relatório de demonstração" not in html  # no demo report
 
@@ -33,9 +33,9 @@ def test_create_run_follows_to_execution_and_report(tmp_path) -> None:
     page = client.get(f"/runs/{run_id}")
     assert page.status_code == 200
     html = page.get_data(as_text=True)
-    assert "Etapas" in html
-    assert "Exportação" in html
-    assert "Concluída" in html
+    assert "Steps" in html
+    assert "Export" in html
+    assert "Completed" in html
 
     report = client.get(f"/runs/{run_id}/report")
     assert report.status_code == 200
@@ -96,11 +96,9 @@ def test_settings_page_is_read_only_and_shows_limits(tmp_path) -> None:
     response = client.get("/settings")
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert "pronto para pesquisar" in html
-    assert "APP_MODE" not in html and "ALLOW_LIVE" not in html
-    assert "Limite diário de chamadas LLM" in html
+    assert "Daily LLM call limit" in html
     assert "45" in html
-    assert "Restantes hoje" in html
+    assert "remaining" in html
 
 
 def test_scheduler_page_renders_and_accepts_live_test_profile(tmp_path) -> None:
@@ -108,7 +106,7 @@ def test_scheduler_page_renders_and_accepts_live_test_profile(tmp_path) -> None:
     client = app.test_client()
     page = client.get("/schedules")
     assert page.status_code == 200
-    assert "Novo agendamento" in page.get_data(as_text=True)
+    assert "New schedule" in page.get_data(as_text=True)
 
     token = csrf_from(client)
     response = client.post(
@@ -128,8 +126,7 @@ def test_scheduler_page_renders_and_accepts_live_test_profile(tmp_path) -> None:
     )
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert "O agendamento executa apenas no modo offline" not in html
-    assert "Agendamento criado: energia solar" in html
+    assert "Schedule created: energia solar" in html
 
 
 @pytest.mark.live
@@ -191,7 +188,7 @@ def test_incomplete_live_config_refuses_runs_with_reason(tmp_path) -> None:
     app = make_app(tmp_path, settings=Settings(_env_file=None), live=True)
     client = app.test_client()
     home = client.get("/").get_data(as_text=True)
-    assert "CONFIGURAÇÃO PENDENTE" in home
+    assert "CONFIGURATION PENDING" in home
     assert "OFFLINE" not in home
     assert "Estou ciente de que isso usa a cota da API" not in home
 

@@ -110,7 +110,7 @@ def test_broken_file_badge_is_not_live(tmp_path):
     (tmp_path / "meridian.json").write_text("{invalid", encoding="utf-8")
     app = make_app(tmp_path)
     body = app.test_client().get("/").get_data(as_text=True)
-    assert "CONFIGURAÇÃO PENDENTE" in body
+    assert "CONFIGURATION PENDING" in body
     payload = app.test_client().get("/api/v1/health").get_json()
     assert payload["live_ready"] is False
     assert "inválid" in payload["live_reason"]
@@ -184,3 +184,92 @@ def test_reset_deletes_file_and_restores_defaults(tmp_path):
     assert response.status_code == 200
     assert not (tmp_path / "meridian.json").exists()
     assert app.config["SETTINGS"].search_provider == "duckduckgo"
+
+def test_checkboxes_only_accept_truthy_tokens(tmp_path):
+    app = make_app(tmp_path)
+    client = app.test_client()
+    response = client.post(
+        "/settings",
+        data={
+            "csrf_token": csrf_from(client),
+            "output.__present": "1",
+            "output.use_tool_calling": "false",
+            "output.show_thinking": "0",
+            "output.store_reasoning": "on",
+            "output.include_images": "yes",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    data = json.loads((tmp_path / "meridian.json").read_text(encoding="utf-8"))
+    assert data["output"]["use_tool_calling"] is False
+    assert data["output"]["show_thinking"] is False
+    assert data["output"]["store_reasoning"] is True
+    assert data["output"]["include_images"] is True
+
+
+def test_integer_fields_below_schema_minimum_are_rejected(tmp_path):
+    app = make_app(tmp_path)
+    client = app.test_client()
+    token = csrf_from(client)
+    for path in (
+        "budget.daily_llm_call_limit",
+        "budget.requests_per_minute",
+        "pipeline.max_rounds",
+        "search.duckduckgo.max_results",
+        "search.tavily.max_results",
+    ):
+        response = client.post(
+            "/settings",
+            data={"csrf_token": token, path: "0"},
+        )
+        assert response.status_code == 400, path
+        assert not (tmp_path / "meridian.json").exists(), path
+    # Zero stays valid for the per-run caps (0 = unset).
+    response = client.post(
+        "/settings",
+        data={
+            "csrf_token": token,
+            "budget.max_llm_calls": "0",
+            "budget.max_search_calls": "0",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    data = json.loads((tmp_path / "meridian.json").read_text(encoding="utf-8"))
+    assert data["budget"]["max_llm_calls"] == 0
+    assert data["budget"]["max_search_calls"] == 0
+
+
+def test_partial_file_renders_effective_defaults_on_get_and_error(tmp_path):
+    (tmp_path / "meridian.json").write_text(
+        json.dumps({"output": {"store_reasoning": True}}), encoding="utf-8"
+    )
+    app = make_app(tmp_path)
+    client = app.test_client()
+    body = client.get("/settings").get_data(as_text=True)
+    assert 'name="output.show_thinking" value="1" checked' in body
+    assert 'name="output.store_reasoning" value="1" checked' in body
+
+    token = csrf_from(client)
+    error = client.post(
+        "/settings",
+        data={"csrf_token": token, "search.provider": "bing"},
+    )
+    assert error.status_code == 400
+    error_body = error.get_data(as_text=True)
+    assert 'name="output.show_thinking" value="1" checked' in error_body
+
+
+def test_custom_output_language_is_selectable_on_home_and_scheduler(tmp_path):
+    from app.config import load_settings
+
+    (tmp_path / "meridian.json").write_text(
+        json.dumps({"output": {"language": "fr"}}), encoding="utf-8"
+    )
+    app = make_app(tmp_path, settings=load_settings(tmp_path))
+    client = app.test_client()
+    home = client.get("/").get_data(as_text=True)
+    assert 'value="fr" selected' in home
+    scheduler = client.get("/schedules").get_data(as_text=True)
+    assert 'value="fr" selected' in scheduler

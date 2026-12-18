@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     use_tool_calling: bool = True
     max_tool_steps: int = 4
     store_reasoning: bool = False
+    show_thinking: bool = True
 
     # Pipeline limits
     max_rounds: int = 3
@@ -103,28 +104,61 @@ class Settings(BaseSettings):
     def endpoint_for(self, stage: str) -> tuple[str, str]:
         """Resolve `(base_url, api_key)` for one stage.
 
-        A stage (or group) endpoint override wins; any part it omits is
-        inherited from the shared endpoint. If an endpoint explicitly names
-        an API-key environment variable but that variable is unresolved, keep
-        the key empty so readiness validation can report the missing secret.
+        Placeholder rows written by the /settings form (`{"base_url": ""}`) are
+        not configuration: when no real endpoint row exists, the shared
+        endpoint/key still applies. Once any endpoint is configured, the URL
+        and key are resolved field-by-field from the stage row, then the group
+        row. A configured endpoint NEVER inherits the shared API key — a group
+        or stage that names no key (or names an unresolved variable) resolves
+        to an empty key so readiness validation can refuse it. The shared base
+        URL remains the fallback when an explicit row omits the URL.
         """
-        if not self.stage_endpoints:
+        configured = {
+            name: entry
+            for name, entry in (self.stage_endpoints or {}).items()
+            if self._has_endpoint(entry)
+        }
+        if not configured:
             return self.llm_base_url, self.llm_api_key
 
         group = "research" if stage in RESEARCH_STAGES else "writing"
-        entry = self.stage_endpoints.get(stage) or self.stage_endpoints.get(group) or {}
+        stage_entry = configured.get(stage)
+        group_entry = configured.get(group)
+        if stage_entry is None and group_entry is None:
+            # Endpoints are configured: an unconfigured stage must not silently
+            # inherit the shared endpoint/key (readiness reports the gap).
+            return "", ""
 
-        base_url = entry.get("base_url") or self.llm_base_url
+        base_url = ""
+        for entry in (stage_entry, group_entry):
+            if entry and entry.get("base_url"):
+                base_url = str(entry["base_url"])
+                break
+        if not base_url:
+            base_url = self.llm_base_url
 
-        # An explicitly configured key variable must resolve on its own.
-        # Otherwise, an endpoint that only overrides the URL inherits the
-        # shared API key, matching the settings UI's documented behavior.
-        if "api_key_env" in entry:
-            api_key = entry.get("api_key", "")
-        else:
-            api_key = entry.get("api_key") or self.llm_api_key
-
+        api_key = ""
+        for entry in (stage_entry, group_entry):
+            if not entry:
+                continue
+            if entry.get("api_key_env") or entry.get("api_key"):
+                # The first row that declares a key owns it: an unresolved
+                # named variable stays empty instead of borrowing another key.
+                api_key = str(entry.get("api_key") or "")
+                break
         return base_url, api_key
+
+    @staticmethod
+    def _has_endpoint(entry: object) -> bool:
+        """True when an endpoint row actually carries a value.
+
+        Empty rows written by the settings form (`{"base_url": ""}`) are
+        placeholders, not configuration — they must never win over a group or
+        disable the shared endpoint.
+        """
+        if not isinstance(entry, dict):
+            return False
+        return any(entry.get(key) for key in ("base_url", "api_key_env", "api_key"))
 
     @field_validator(
         "max_tool_steps", "max_rounds", "concurrency", "hard_timeout", mode="before"
@@ -212,11 +246,22 @@ def load_settings(root: Path) -> Settings:
     for stage, entry in llm.get("endpoints", {}).items():
         if not isinstance(entry, dict):
             continue
+        # Placeholder rows from the /settings form are not configuration.
+        if not entry.get("base_url") and not entry.get("api_key_env"):
+            continue
         resolved = {"base_url": entry.get("base_url", "")}
         if entry.get("api_key_env"):
             resolved["api_key_env"] = entry["api_key_env"]
             resolved["api_key"] = secret(entry["api_key_env"])
         endpoints[stage] = resolved
+
+    provider = search.get("provider", defaults.search_provider)
+    provider_config = search.get(provider, {})
+    if not isinstance(provider_config, dict):
+        provider_config = {}
+    search_max_results = provider_config.get(
+        "max_results", defaults.search_max_results
+    )
 
     update: dict = {
         "llm_base_url": llm.get("base_url", defaults.llm_base_url),
@@ -232,10 +277,7 @@ def load_settings(root: Path) -> Settings:
         "searxng_base_url": search.get("searxng", {}).get("base_url", defaults.searxng_base_url),
         "tavily_api_key": secret(search.get("tavily", {}).get("api_key_env"), settings.tavily_api_key),
         "search_depth": search.get("tavily", {}).get("depth", defaults.search_depth),
-        "search_max_results": search.get("tavily", {}).get(
-            "max_results",
-            search.get("duckduckgo", {}).get("max_results", defaults.search_max_results),
-        ),
+        "search_max_results": search_max_results,
         "app_token": secret(integrations.get("app_token_env"), settings.app_token),
         "webhook_url": integrations.get("webhook_url", defaults.webhook_url),
     }
@@ -249,7 +291,7 @@ def load_settings(root: Path) -> Settings:
         for name in target:
             update[name] = source.get(name, getattr(defaults, name))
     update["output_language"] = output.get("language", defaults.output_language)
-    for name in ("store_reasoning", "use_tool_calling", "include_images"):
+    for name in ("store_reasoning", "show_thinking", "use_tool_calling", "include_images"):
         update[name] = output.get(name, getattr(defaults, name))
     return settings.model_copy(update=update)
     

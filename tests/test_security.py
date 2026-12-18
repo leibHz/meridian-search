@@ -12,7 +12,7 @@ def test_missing_csrf_refuses_write(tmp_path) -> None:
     client = app.test_client()
     response = client.post("/runs", data={"topic": "tema"})
     assert response.status_code == 400
-    assert "sessão expirou" in response.get_data(as_text=True)
+    assert "session expired" in response.get_data(as_text=True)
 
 
 def test_wrong_csrf_refuses_write(tmp_path) -> None:

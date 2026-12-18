@@ -91,11 +91,18 @@ def evaluate_live(settings: object) -> LiveDecision:
         if not _MODEL_SHAPE_RE.fullmatch(model):
             return LiveDecision(False, _MODEL_SHAPE_REASON.format(value=_sanitize_echo(model)))
 
-    # Endpoint overrides name their OWN env var in the refusal.
-    for entry in (getattr(settings, "stage_endpoints", {}) or {}).values():
+    # Endpoint overrides name their OWN env var in the refusal. Placeholder
+    # rows (`{"base_url": ""}`) from the settings form are not configuration.
+    raw_endpoints = getattr(settings, "stage_endpoints", {}) or {}
+    endpoints = {
+        name: entry
+        for name, entry in raw_endpoints.items()
+        if isinstance(entry, dict)
+        and any(entry.get(key) for key in ("base_url", "api_key_env", "api_key"))
+    }
+    for entry in endpoints.values():
         if entry.get("api_key_env") and not entry.get("api_key"):
             return LiveDecision(False, _R_ENV_MISSING.format(env=entry["api_key_env"]))
-    endpoints = getattr(settings, "stage_endpoints", {}) or {}
     if endpoints:
         for group, stages in (("research", _RESEARCH_STAGES), ("writing", _WRITING_STAGES)):
             if group not in endpoints and not any(stage in endpoints for stage in stages):

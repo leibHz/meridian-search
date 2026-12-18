@@ -35,7 +35,7 @@ def create_schedule():
     try:
         interval_minutes = int(interval_raw) if interval_raw else None
     except ValueError:
-        flash("O intervalo precisa ser um número inteiro de minutos.", "error")
+        flash("The interval must be a whole number of minutes.", "error")
         return redirect(url_for("scheduler.schedules"))
     try:
         schedule = _service().create(
@@ -57,7 +57,7 @@ def create_schedule():
     except ValueError as error:
         flash(str(error), "error")
         return redirect(url_for("scheduler.schedules"))
-    flash(f"Agendamento criado: {schedule.topic}", "info")
+    flash(f"Schedule created: {schedule.topic}", "info")
     return redirect(url_for("scheduler.schedules"))
 
 
@@ -65,9 +65,9 @@ def create_schedule():
 def toggle_schedule(schedule_id: str):
     schedule = _service().toggle(schedule_id)
     if schedule is None:
-        raise NotFound("agendamento não encontrado")
-    state = "ativado" if schedule.enabled else "desativado"
-    flash(f"Agendamento {state}.", "info")
+        raise NotFound("schedule not found")
+    state = "enabled" if schedule.enabled else "disabled"
+    flash(f"Schedule {state}.", "info")
     return redirect(url_for("scheduler.schedules"))
 
 
@@ -79,7 +79,7 @@ def run_schedule(schedule_id: str):
         flash(str(error), "error")
         return redirect(url_for("scheduler.schedules"))
     if run_id is None:
-        raise NotFound("agendamento não encontrado")
+        raise NotFound("schedule not found")
     return redirect(url_for("web.run_page", run_id=run_id))
 
 
@@ -87,7 +87,7 @@ def run_schedule(schedule_id: str):
 def delete_schedule(schedule_id: str):
     schedule = _service().store.get(schedule_id)
     if schedule is None:
-        raise NotFound("agendamento não encontrado")
+        raise NotFound("schedule not found")
     _service().delete(schedule_id)
-    flash("Agendamento excluído.", "info")
+    flash("Schedule deleted.", "info")
     return redirect(url_for("scheduler.schedules"))

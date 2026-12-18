@@ -53,6 +53,68 @@ def test_no_endpoint_fallback_when_groups_are_configured():
     assert s.endpoint_for("write") == ("http://local", "local-key")
 
 
+def test_empty_stage_endpoint_entries_fall_through_to_group():
+    # The /settings form posts every per-stage endpoint field, so the file
+    # carries `{"base_url": ""}` rows for stages with no override. Those
+    # empty rows must not shadow the group endpoint.
+    s = Settings(
+        _env_file=None,
+        llm_api_key="shared-key",
+        stage_endpoints={
+            "research": {"base_url": "https://research", "api_key": "research-key"},
+            "writing": {"base_url": "https://writing", "api_key": "writing-key"},
+            "plan": {"base_url": ""},
+            "write": {"base_url": ""},
+        },
+    )
+    assert s.endpoint_for("plan") == ("https://research", "research-key")
+    assert s.endpoint_for("write") == ("https://writing", "writing-key")
+    assert s.endpoint_for("polish") == ("https://writing", "writing-key")
+
+
+def test_loaded_settings_use_writing_group_for_write_stage(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
+    monkeypatch.setenv("NVIDIA_API_KEY", "nv-key")
+    (tmp_path / "meridian.json").write_text(
+        json.dumps({
+            "llm": {
+                "api_key_env": "OPENROUTER_API_KEY",
+                "models": {
+                    "research": "nvidia/research-model",
+                    "writing": "nvidia/writing-model",
+                },
+                "endpoints": {
+                    "research": {
+                        "base_url": "https://openrouter.ai/api/v1",
+                        "api_key_env": "OPENROUTER_API_KEY",
+                    },
+                    "writing": {
+                        "base_url": "https://integrate.api.nvidia.com/v1",
+                        "api_key_env": "NVIDIA_API_KEY",
+                    },
+                    "write": {"base_url": "", "api_key_env": ""},
+                    "plan": {"base_url": "", "api_key_env": ""},
+                },
+            }
+        }),
+        encoding="utf-8",
+    )
+    settings = load_settings(tmp_path)
+
+    assert settings.endpoint_for("plan") == (
+        "https://openrouter.ai/api/v1",
+        "or-key",
+    )
+    assert settings.endpoint_for("write") == (
+        "https://integrate.api.nvidia.com/v1",
+        "nv-key",
+    )
+    assert settings.endpoint_for("polish") == (
+        "https://integrate.api.nvidia.com/v1",
+        "nv-key",
+    )
+
+
 def test_legacy_shared_endpoint_applies_when_nothing_is_configured():
     s = Settings(_env_file=None, llm_base_url="https://shared", llm_api_key="shared-key")
     assert s.endpoint_for("plan") == ("https://shared", "shared-key")
@@ -178,3 +240,112 @@ def test_load_settings_stage_endpoint_secret(tmp_path, monkeypatch):
     )
     settings = load_settings(tmp_path)
     assert settings.endpoint_for("write") == ("http://local", "local-secret")
+
+def test_load_settings_ignores_form_placeholder_endpoint_rows(tmp_path, monkeypatch):
+    from core.rules import evaluate_live
+
+    monkeypatch.setenv("LLM_API_KEY", "shared-key")
+    (tmp_path / "meridian.json").write_text(
+        json.dumps({
+            "llm": {
+                "base_url": "https://shared",
+                "api_key_env": "LLM_API_KEY",
+                "models": {"research": "v/strong", "writing": "v/cheap"},
+                "endpoints": {
+                    "research": {"base_url": "", "api_key_env": ""},
+                    "writing": {"base_url": "", "api_key_env": ""},
+                    "write": {"base_url": "", "api_key_env": ""},
+                },
+            },
+            "search": {"provider": "duckduckgo"},
+        }),
+        encoding="utf-8",
+    )
+    settings = load_settings(tmp_path)
+    assert settings.stage_endpoints == {}
+    assert settings.endpoint_for("write") == ("https://shared", "shared-key")
+    assert evaluate_live(settings).allowed is True
+
+
+def test_load_settings_search_max_results_follows_active_provider(tmp_path):
+    duck = tmp_path / "duck"
+    duck.mkdir()
+    (duck / "meridian.json").write_text(
+        json.dumps({
+            "search": {
+                "provider": "duckduckgo",
+                "duckduckgo": {"max_results": 7},
+                "tavily": {"max_results": 2},
+            }
+        }),
+        encoding="utf-8",
+    )
+    assert load_settings(duck).search_max_results == 7
+
+    tavily = tmp_path / "tavily"
+    tavily.mkdir()
+    (tavily / "meridian.json").write_text(
+        json.dumps({
+            "search": {
+                "provider": "tavily",
+                "duckduckgo": {"max_results": 7},
+                "tavily": {"max_results": 2},
+            }
+        }),
+        encoding="utf-8",
+    )
+    assert load_settings(tavily).search_max_results == 2
+
+
+def test_snapshot_uses_configured_secret_variable_names():
+    from services.configfile import snapshot_from_settings
+
+    settings = Settings(
+        _env_file=None,
+        llm_model="v/m",
+        llm_base_url="https://shared",
+        llm_api_key_env="MY_LLM_KEY",
+        tavily_api_key_env="MY_TAVILY_KEY",
+    )
+    snap = snapshot_from_settings(settings)
+    assert snap["llm"]["api_key_env"] == "MY_LLM_KEY"
+    assert snap["llm"]["endpoints"]["research"]["api_key_env"] == "MY_LLM_KEY"
+    assert snap["llm"]["endpoints"]["writing"]["api_key_env"] == "MY_LLM_KEY"
+    assert snap["search"]["tavily"]["api_key_env"] == "MY_TAVILY_KEY"
+
+
+def test_configured_endpoint_without_key_env_never_inherits_shared_key():
+    s = Settings(
+        _env_file=None,
+        llm_base_url="https://shared",
+        llm_api_key="shared-key",
+        stage_endpoints={
+            "research": {"base_url": "https://research"},
+            "writing": {"base_url": "https://writing", "api_key_env": ""},
+        },
+    )
+    assert s.endpoint_for("plan") == ("https://research", "")
+    assert s.endpoint_for("write") == ("https://writing", "")
+
+
+def test_stage_api_key_env_combines_with_group_base_url():
+    s = Settings(
+        _env_file=None,
+        llm_base_url="https://shared",
+        llm_api_key="shared-key",
+        stage_endpoints={
+            "research": {
+                "base_url": "https://research",
+                "api_key_env": "R_KEY",
+                "api_key": "r-key",
+            },
+            "writing": {
+                "base_url": "https://writing",
+                "api_key_env": "W_KEY",
+                "api_key": "w-key",
+            },
+            "write": {"api_key_env": "LOCAL_KEY", "api_key": "local-key"},
+        },
+    )
+    assert s.endpoint_for("write") == ("https://writing", "local-key")
+    assert s.endpoint_for("plan") == ("https://research", "r-key")

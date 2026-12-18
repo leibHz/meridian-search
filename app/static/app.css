@@ -579,6 +579,106 @@ a:hover { color: var(--text-1); }
 
 .run-head p { margin: var(--s-1) 0 0; color: var(--text-3); font-size: 12px; font-family: var(--font-mono); }
 
+/* ---------- live transcript (streamer mode) ---------- */
+
+.transcript-panel {
+  margin-top: var(--s-5);
+}
+
+.transcript {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin-top: var(--s-3);
+  max-height: 560px;
+  overflow-y: auto;
+}
+
+.call {
+  padding: var(--s-3);
+  background: var(--bg-0);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+
+.call-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--s-1);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.call-stage { color: var(--text-1); font-weight: 600; }
+.call-meta { font-family: var(--font-mono); }
+
+.call-thinking {
+  margin: var(--s-2) 0;
+  padding-left: var(--s-3);
+  border-left: 2px solid var(--line-strong);
+}
+
+.call-thinking summary {
+  cursor: pointer;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.call-thinking-text {
+  margin: var(--s-1) 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.call-response {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-1);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.call-tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+}
+
+.tool-call {
+  padding: var(--s-2);
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+
+.tool-call summary {
+  cursor: pointer;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.tool-call summary strong { color: var(--text-1); }
+.tool-id { color: var(--text-3); font-size: 11px; }
+
+.tool-args {
+  margin: var(--s-2) 0 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 /* ---------- tables ---------- */
 
 .table-wrap { overflow-x: auto; }

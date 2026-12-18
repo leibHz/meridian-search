@@ -99,6 +99,7 @@
         "language": { "type": "string" },
         "include_images": { "type": "boolean" },
         "store_reasoning": { "type": "boolean" },
+        "show_thinking": { "type": "boolean" },
         "use_tool_calling": { "type": "boolean" }
       }
     },

@@ -149,12 +149,10 @@ class PlannerAgent(BaseAgent):
             request_key = self.request_key(messages)  # the REQUEST key —
             # computed BEFORE the assistant re-attach so it matches the
             # exact chain key the wrap node used for its PENDING row (D-09).
-            response = self.llm.chat(
+            response = self.chat(
                 messages,
                 tools=self.tools if use_tools else None,
                 tool_choice=self.tool_choice if use_tools else None,
-                reasoning=self.reasoning,
-                parallel_tool_calls=self.parallel_tool_calls,
             )
             last_response = response
             messages.append(self._verbatim_assistant(response))
@@ -180,12 +178,10 @@ class PlannerAgent(BaseAgent):
             # Step budget spent — the terminating "none" call (D-07: the
             # loop NEVER breaks; this call ends it deterministically).
             request_key = self.request_key(messages)  # REQUEST key (see above)
-            response = self.llm.chat(
+            response = self.chat(
                 messages,
                 tools=self.tools,
                 tool_choice="none",
-                reasoning=self.reasoning,
-                parallel_tool_calls=self.parallel_tool_calls,
             )
             last_response = response
             messages.append(self._verbatim_assistant(response))

@@ -68,6 +68,11 @@ class PerspectiveTurn(BaseModel):
     answer: str
     insights: list[str] = Field(default_factory=list)
     angles: list[str] = Field(default_factory=list)
+    # Second-turn reconciliation with the previous answer (empty on turn 1).
+    retained: list[str] = Field(default_factory=list)
+    contradicted: list[str] = Field(default_factory=list)
+    revised: list[str] = Field(default_factory=list)
+    open_questions: list[str] = Field(default_factory=list)
 
 
 def _llm_payload(response) -> dict:
@@ -148,13 +153,17 @@ class InterviewAgent(BaseAgent):
         """
         notes: list[dict] = []
         for perspective in PERSPECTIVES[: self.max_perspectives]:
+            previous: dict | None = None
             for turn in range(1, self.interview_turns + 1):
-                note = self._run_turn(perspective, turn)
+                note = self._run_turn(perspective, turn, previous)
                 notes.append(note)
                 self.turn_notes.append(note)
+                previous = note
         return notes
 
-    def _run_turn(self, perspective: str, turn: int) -> dict:
+    def _run_turn(
+        self, perspective: str, turn: int, previous: dict | None = None
+    ) -> dict:
         """Ground → one chained LLM call → validate → structured note."""
         grounding_query = f"{self.topic} — perspectiva {perspective}, turno {turn}"
         results = self.search.search_web(grounding_query, GROUNDING_MAX_RESULTS)
@@ -178,6 +187,7 @@ class InterviewAgent(BaseAgent):
             "interview_turns": str(self.interview_turns),
             "grounding_query": grounding_query,
             "grounding": self._grounding_text(results),
+            "previous_dialogue": self._previous_dialogue_text(previous),
         }
         super().run(bindings)  # one chained call + the per-turn trace event
         note = self._build_note(perspective, turn, source_ids)
@@ -237,6 +247,10 @@ class InterviewAgent(BaseAgent):
             "answer": parsed.answer,
             "insights": list(parsed.insights),
             "angles": list(parsed.angles),
+            "retained": list(parsed.retained),
+            "contradicted": list(parsed.contradicted),
+            "revised": list(parsed.revised),
+            "open_questions": list(parsed.open_questions),
             "source_ids": source_ids,
         }
 
@@ -246,6 +260,28 @@ class InterviewAgent(BaseAgent):
         if self.briefing is None:
             return "(briefing indisponível — degrade para o tema)"
         return json.dumps(self.briefing.model_dump(), ensure_ascii=False, indent=2)
+
+    @staticmethod
+    def _previous_dialogue_text(previous: dict | None) -> str:
+        """Prior turn of THIS perspective, as explicit conversation context."""
+        if not previous:
+            return "(no previous turn in this perspective — this is the first turn)"
+        if previous.get("degraded"):
+            return str(previous.get("transcript") or "")
+        payload = {
+            key: previous.get(key, [])
+            for key in (
+                "question",
+                "answer",
+                "insights",
+                "angles",
+                "retained",
+                "contradicted",
+                "revised",
+                "open_questions",
+            )
+        }
+        return json.dumps(payload, ensure_ascii=False, indent=2)
 
     def _grounding_text(self, results: list[dict]) -> str:
         """Compact deterministic digest; the DATA-fence wording lives in the

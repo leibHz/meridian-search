@@ -62,6 +62,7 @@ from app.config import REASONING_STAGES, STAGE_MAX_TOKENS
 from core.providers import LLMResponse
 from core.trace import CODE_STAGES, STAGES
 from services.cache import normalize_request_key
+from services.streaming import current_stream
 
 # Prompts live beside the app package: app/prompts/<stage>.md (D-18). Derived
 # from the module path so the loader is cwd-independent (P11 posture).
@@ -270,6 +271,35 @@ class BaseAgent:
             reasoning=self.reasoning,
         )
 
+    def chat(
+        self,
+        messages: list[dict],
+        *,
+        tools: list[dict] | None = None,
+        tool_choice: str | dict | None = None,
+    ) -> LLMResponse:
+        """Single chained call with live-stream + response-persistence hooks.
+
+        Tags the call for the active `StreamScope` (if any), invokes the
+        locked `LLMProvider.chat()` signature unchanged, and records the
+        completed response for the run transcript/`responses.jsonl`
+        (reasoning only when `store_reasoning` is enabled).
+        """
+        scope = current_stream()
+        call_id = None
+        if scope is not None:
+            call_id = scope.begin_call(self.stage)
+        response = self.llm.chat(
+            messages,
+            tools=tools,
+            tool_choice=tool_choice,
+            reasoning=self.reasoning,
+            parallel_tool_calls=self.parallel_tool_calls,
+        )
+        if scope is not None and call_id is not None:
+            scope.record_response(call_id, self.stage, self.model, response)
+        return response
+
     def after_validation(self, messages: list[dict], response: LLMResponse) -> str | None:
         """After-validation hook point (D-09 cache purity; the validating
         agent owns the outcome).
@@ -295,13 +325,7 @@ class BaseAgent:
         started = time.perf_counter()
         prompt = self.render(self.template, bindings)
         messages = self.build_messages(prompt)
-        response = self.llm.chat(
-            messages,
-            tools=self.tools,
-            tool_choice=self.tool_choice,
-            reasoning=self.reasoning,
-            parallel_tool_calls=self.parallel_tool_calls,
-        )
+        response = self.chat(messages, tools=self.tools, tool_choice=self.tool_choice)
         warning = self.after_validation(messages, response)
         duration_ms = max(int((time.perf_counter() - started) * 1000), 0)
         self.trace.emit(
@@ -370,12 +394,10 @@ class BaseAgent:
             forced = (outcome.steps + 1) >= max_steps  # emit forced at the LAST step
             tool_choice = (forced_choice if forced else "auto") if use_tools else None
             request_key = self.request_key(messages, tool_choice)
-            response = self.llm.chat(
+            response = self.chat(
                 messages,
                 tools=self.tools if use_tools else None,
                 tool_choice=tool_choice,
-                reasoning=self.reasoning,
-                parallel_tool_calls=self.parallel_tool_calls,
             )
             outcome.response = response
             messages.append(self._verbatim_assistant(response))
@@ -404,12 +426,10 @@ class BaseAgent:
             # "none" call (D-07) with the limit warning recorded.
             outcome.warnings.append(R_STEP_LIMIT)
             request_key = self.request_key(messages, "none")
-            response = self.llm.chat(
+            response = self.chat(
                 messages,
                 tools=self.tools,
                 tool_choice="none",
-                reasoning=self.reasoning,
-                parallel_tool_calls=self.parallel_tool_calls,
             )
             outcome.response = response
             messages.append(self._verbatim_assistant(response))

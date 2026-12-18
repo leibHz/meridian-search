@@ -2,7 +2,7 @@
 
 Thin controllers over the same JobRunner/model layer the browser uses. Every
 write requires the same CSRF/APP_TOKEN posture as the forms (enforced in the
-application factory's before_request). Errors are JSON with a direct pt-BR
+application factory's before_request). Errors are JSON with a direct
 message (DSGN-07): what happened and what to do.
 """
 
@@ -92,7 +92,7 @@ def list_runs():
 def run_detail(run_id: str):
     run = current_app.config["RUN_STORE"].get(run_id)
     if run is None:
-        return _json_error("execução não encontrada", 404)
+        return _json_error("run not found", 404)
     events = current_app.config["EVENT_STORE"].list(run_id)
     return jsonify(
         {
@@ -111,7 +111,7 @@ def run_detail(run_id: str):
 def run_report(run_id: str):
     run = current_app.config["RUN_STORE"].get(run_id)
     if run is None:
-        return _json_error("execução não encontrada", 404)
+        return _json_error("run not found", 404)
     run_dir = confined_run_dir(current_app.config["DATA_ROOT"], run_id)
     report_path = run_dir / "report.html"
     if not report_path.is_file():
@@ -131,19 +131,21 @@ def run_report(run_id: str):
 def cancel_run(run_id: str):
     runner = current_app.config["JOB_RUNNER"]
     if not runner.cancel(run_id):
-        return _json_error("execução não encontrada", 404)
-    return jsonify({"status": "cancelamento solicitado"}), 202
+        return _json_error("run not found", 404)
+    return jsonify({"status": "cancellation requested"}), 202
 
 
 @api_bp.get("/runs/<run_id>/events")
 def run_events(run_id: str):
     run = current_app.config["RUN_STORE"].get(run_id)
     if run is None:
-        return _json_error("execução não encontrada", 404)
+        return _json_error("run not found", 404)
     try:
         after = int(request.args.get("after", 0) or 0)
-    except ValueError:
-        return _json_error("parâmetro after inválido", 400)
+    except (TypeError, ValueError):
+        return _json_error("invalid after parameter", 400)
+    if after < 0:
+        return _json_error("invalid after parameter", 400)
     events = current_app.config["EVENT_STORE"].list(run_id, after=after)
     return jsonify(
         {
