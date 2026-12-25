@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Error · Meridian Search{% endblock %}
+{% block content %}
+<div class="panel panel--narrow">
+  <h1 class="page-title">{{ status or 400 }}</h1>
+  <p class="page-subtitle">{{ message }}</p>
+  <p><a class="btn btn-secondary" href="{{ url_for('web.index') }}">Back to home</a></p>
+</div>
+{% endblock %}

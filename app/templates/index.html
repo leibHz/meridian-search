@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Home · Meridian Search{% endblock %}
+{% block content %}
+<h1 class="page-title">Deep research with verified citations</h1>
+<p class="page-subtitle">Enter a topic. The report is delivered as a self-contained HTML file</p>
+
+<div class="home-grid">
+  <section class="panel" aria-labelledby="nova-pesquisa">
+    <h2 id="nova-pesquisa">New research</h2>
+    <form method="post" action="{{ url_for('web.create_run') }}" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="topic">Topic</label>
+        <textarea id="topic" name="topic" rows="3" maxlength="500" required
+                  placeholder="e.g.: residential solar energy in Brazil"></textarea>
+        <p class="hint">Up to 500 characters. The topic is treated as text, never as a path or command.</p>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="style">Report style</label>
+          <select id="style" name="style">
+            <option value="blog" selected>Blog</option>
+            <option value="technical">Technical</option>
+            <option value="executive">Executive</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="mode">Execution mode</label>
+          <select id="mode" name="mode">
+            <option value="parallel" selected>Parallel</option>
+            <option value="eco">Eco</option>
+          </select>
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="language">Report language</label>
+          <select id="language" name="language">
+            <option value="pt-BR" {% if output_language == 'pt-BR' %}selected{% endif %}>Português (Brasil)</option>
+            <option value="en" {% if output_language == 'en' %}selected{% endif %}>English</option>
+            <option value="es" {% if output_language == 'es' %}selected{% endif %}>Español</option>
+            {% if output_language not in ('pt-BR', 'en', 'es') %}
+            <option value="{{ output_language }}" selected>{{ output_language }}</option>
+            {% endif %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="profile">Profile</label>
+          <select id="profile" name="profile">
+            <option value="normal" selected>Normal</option>
+            <option value="live-test">Live test</option>
+          </select>
+        </div>
+      </div>
+      <label class="check">
+        <input type="hidden" name="include_images_field" value="1">
+        <input type="checkbox" name="include_images" value="yes" {% if include_images %}checked{% endif %}>
+        Include images from search
+      </label>
+      <p class="hint">The model must be multimodal (vision-capable) to see images; text-only models ignore or reject attached images.</p>
+      <p class="hint">Every research run uses API quota (LLM and search). The live-test profile caps the run at 40 calls.</p>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">Start research</button>
+      </div>
+    </form>
+  </section>
+
+  <aside class="panel" aria-labelledby="execucoes-recentes">
+    <h2 id="execucoes-recentes">Recent runs</h2>
+    {% if runs %}
+    <ul class="run-list">
+      {% for run in runs %}
+      <li>
+        <a href="{{ url_for('web.run_page', run_id=run.id) }}">{{ run.topic }}</a>
+        <span class="run-meta">{{ run.status|status_label }} · {{ run.created_at[:16].replace('T', ' ') }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">No research runs yet. Enter a topic to get started.</p>
+    {% endif %}
+
+    <h3 class="section-gap">Today's budget</h3>
+    <dl>
+      <div class="stat-inline"><dt>Calls used</dt><dd>{{ used }}</dd></div>
+      <div class="stat-inline"><dt>Daily limit</dt><dd>{{ daily_limit }}</dd></div>
+      <div class="stat-inline"><dt>Remaining</dt><dd>{{ remaining }}</dd></div>
+    </dl>
+    <p class="hint">Limits come from .env. This panel is read-only.</p>
+  </aside>
+</div>
+{% endblock %}

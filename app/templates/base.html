@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Meridian Search{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+<a class="skip" href="#conteudo">Skip to content</a>
+<header class="topbar glass">
+  <a class="brand" href="{{ url_for('web.index') }}">Meridian Search</a>
+  <nav aria-label="Main navigation">
+    <a href="{{ url_for('web.index') }}" {% if request.path == '/' %}aria-current="page"{% endif %}>Home</a>
+    <a href="{{ url_for('web.history') }}" {% if request.path == '/history' %}aria-current="page"{% endif %}>History</a>
+    <a href="{{ url_for('scheduler.schedules') }}" {% if request.path == '/schedules' %}aria-current="page"{% endif %}>Schedule</a>
+    <a href="{{ url_for('web.settings_page') }}" {% if request.path == '/settings' %}aria-current="page"{% endif %}>Settings</a>
+  </nav>
+  <span class="badge {% if live_ready %}badge--live{% endif %}">
+    {% if live_ready %}<span class="badge__dot" aria-hidden="true"></span>{% endif %}
+    {{ 'LIVE' if live_ready else 'CONFIGURATION PENDING' }}
+  </span>
+</header>
+<main id="conteudo" class="container">
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+  <div class="callout {% if category == 'error' %}callout--bad{% else %}callout--warn{% endif %}" role="status">
+    <span class="callout__label">{{ 'Error' if category == 'error' else 'Notice' }}</span>
+    <p>{{ message }}</p>
+  </div>
+  {% endfor %}
+{% endwith %}
+{% block content %}{% endblock %}
+</main>
+<script>
+/* Keep APP_TOKEN (?token=) across internal navigation and form posts when the
+   page was opened with it. No-op when the token is absent. */
+(function () {
+  var token = new URLSearchParams(window.location.search).get("token");
+  if (!token) return;
+  function withToken(raw) {
+    try {
+      var url = new URL(raw, window.location.href);
+      if (url.origin !== window.location.origin) return raw;
+      url.searchParams.set("token", token);
+      return url.pathname + url.search + url.hash;
+    } catch (error) {
+      return raw;
+    }
+  }
+  document.querySelectorAll("form[action]").forEach(function (form) {
+    form.setAttribute("action", withToken(form.getAttribute("action")));
+  });
+  document.querySelectorAll("a[href]").forEach(function (link) {
+    var href = link.getAttribute("href");
+    if (!href || href.charAt(0) === "#") return;
+    var next = withToken(href);
+    if (next !== href) link.setAttribute("href", next);
+  });
+})();
+</script>
+</body>
+</html>
