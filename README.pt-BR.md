@@ -189,3 +189,7 @@ logs/       Logs locais do app e do webhook (ignorados pelo git)
 As inspirações conceituais (STORM e gpt-researcher) são creditadas em
 [docs/inspirations.md](docs/inspirations.md). Nenhum código de terceiros foi
 copiado.
+
+## Aviso sobre uso de IA 
+
+Agentes de IA foram usados na documentação e nos comentários do código 
