@@ -187,3 +187,7 @@ The detailed docs are in English:
 
 Conceptual inspirations (STORM and gpt-researcher) are credited in
 [docs/inspirations.md](docs/inspirations.md). No third-party code was copied.
+
+## Notice regarding the use of AI
+
+AI agents were used in the project documentation and code comments. 
